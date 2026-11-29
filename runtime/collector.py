@@ -1038,6 +1038,16 @@ def stable_id(kind: str, link: str, title: str) -> str:
     return kind + "-" + hashlib.sha256((link or title).encode("utf-8")).hexdigest()[:24]
 
 
+class AuditedRSS(list):
+    """Approved articles plus bounded encrypted-only diagnostic samples.
+
+    Never print rejected titles into public GitHub Actions logs.
+    """
+    def __init__(self, items: list[dict], rejections: list[dict]):
+        super().__init__(items)
+        self.rejections = rejections
+
+
 def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[dict]:
     optional_direct = url in {JTBC_BACKUP, NEWS_FEEDS["JTBC"], MBC_DIRECT_POLITICS_RSS}
     root = ET.fromstring(get_url(
@@ -1050,6 +1060,51 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
                 "rewrite_rejected": 0}
     candidates = root.findall(".//item") or root.findall(".//{*}entry")
     ages_minutes = []
+    rejections: list[dict] = []
+    kst = timezone(timedelta(hours=9))
+
+    def note_rejection(entry: ET.Element, headline: str, reason: str):
+        # Show only today's credible South Korean source headlines; never
+        # publish them to Actions logs or unencrypted GitHub state.
+        if len(rejections) >= 14 or not headline:
+            return
+        date = parse_date(entry.findtext("pubDate") or entry.findtext("published") or
+                          entry.findtext("{*}published") or entry.findtext("{*}updated"))
+        if (date is None or date.astimezone(kst).date() != current.astimezone(kst).date()
+                or date > current + timedelta(minutes=5)):
+            return
+        if reason != "사용자 제외 주제" and not domestic_politics_only(headline):
+            return
+        url_value = (entry.findtext("link") or "").strip()
+        if not url_value:
+            node = entry.find("{*}link")
+            if node is None:
+                node = entry.find("link")
+            if node is not None:
+                url_value = (node.get("href") or node.text or "").strip()
+        if not url_value.startswith("https://"):
+            return
+        if ("news.google.com" in url or source == "KBS" or
+                (source == "MBC" and "imnews.imbc.com" not in url)):
+            source_name = (entry.findtext("source") or "").strip().upper()
+            expected = ("연합뉴스", "YONHAP") if source == "연합뉴스" else (source,)
+            if not any(name in source_name for name in expected):
+                return
+        else:
+            host = (urlparse(url_value).hostname or "").lower()
+            expected_host = "imbc.com" if source == "MBC" else "jtbc.co.kr"
+            if host != expected_host and not host.endswith("." + expected_host):
+                return
+        rejections.append({
+            "id": source + "-" + hashlib.sha256(
+                (source + "|" + headline).encode("utf-8")).hexdigest()[:20],
+            "source": source,
+            "title": headline,
+            "reason": reason,
+            "published_at": iso(date),
+            "first_seen_at": iso(current)
+        })
+
     for item in candidates:
         counters["raw"] += 1
         title = clean_title(item.findtext("title") or item.findtext("{*}title") or "")
@@ -1057,6 +1112,7 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
         # Excluded topics do not belong in any automatic ticker category.
         if excluded_ticker_topic(title):
             counters["excluded"] += 1
+            note_rejection(item, title, "사용자 제외 주제")
             continue
         # Stage 1: hard bans. Stage 2: verified concrete event classification.
         # A breaking badge is not enough: only high-impact completed actions
@@ -1068,6 +1124,7 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
                 or re.search(r"미사일|탄도탄|탄도미사일|발사체|ICBM|SLBM", title, re.I)
                 or not priority):
             counters["priority_rejected"] += 1
+            note_rejection(item, title, "주요 속보 선정 기준 미충족")
             continue
         counters["politics"] += 1
         published = parse_date(item.findtext("pubDate") or item.findtext("published") or
@@ -1083,6 +1140,7 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
                    else settings["headline_max_age_minutes"])
         if not published or not (current - timedelta(minutes=max_age) <= published <= current + timedelta(minutes=5)):
             counters["stale"] += 1
+            note_rejection(item, title, "기사 유효기간 초과")
             continue
         # Never replay an old civil-defense issuance as if it were a current
         # warning. Political headlines may use the longer general news TTL.
@@ -1116,6 +1174,7 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
         # Stage 3: never broadcast unchanged/unsafe publisher headlines.
         if not rewritten:
             counters["rewrite_rejected"] += 1
+            note_rejection(item, title, "자막 문구 재작성 실패")
             continue
         items.append({
             "id": stable_id(source, link, title),
@@ -1130,14 +1189,14 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
             "is_test": False,
             "is_breaking": bool(BREAKING_RE.search(title)),
         })
-    # Counts only. Never log article headlines or broadcast labels publicly.
+    # Keep titles in the encrypted audit only. Public Actions logs show counts.
     youngest = min(ages_minutes) if ages_minutes else "n/a"
     print(f"RSS {source}: seen={counters['raw']} excluded={counters['excluded']} "
           f"policy_rejected={counters['priority_rejected']} political={counters['politics']} "
           f"stale={counters['stale']} recent={counters['recent']} "
           f"verified={counters['source']} rewrite_rejected={counters['rewrite_rejected']} "
           f"eligible={len(items)} youngest_age_min={youngest}")
-    return items
+    return AuditedRSS(items, rejections)
 
 
 def fetch_quakes(current: datetime, settings: dict) -> list[dict]:
@@ -1261,6 +1320,10 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
             }
         if (when and current - timedelta(minutes=settings["active_window_minutes"]) <= when <= current + timedelta(minutes=5)):
             recent.append(old)
+    old_rejections = prev.get("rejection_log", [])
+    if not isinstance(old_rejections, list):
+        old_rejections = []
+    rejected_now: list[dict] = []
     new = []
     failures = []
     news_source_successes = 0
@@ -1292,7 +1355,9 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
             for future in as_completed(futures):
                 source, url = futures[future]
                 try:
-                    news.extend(future.result())
+                    fetched = future.result()
+                    news.extend(fetched)
+                    rejected_now.extend(getattr(fetched, "rejections", []))
                     news_source_successes += 1
                 except Exception as exc:
                     failures.append(f"{source} feed error: {exc}")
@@ -1372,6 +1437,29 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
     else:
         raise ValueError(f"Unknown mode: {mode}")
 
+    # Unique rejected-source articles, encrypted just like selected/displayed
+    # captions. A title accepted through another RSS route is not "dropped".
+    accepted_titles = {(item.get("source"), item.get("source_title"))
+                       for item in news}
+    merged_rejections: dict[str, dict] = {}
+    for entry in [*old_rejections, *rejected_now]:
+        if (not isinstance(entry, dict) or not entry.get("id")
+                or not entry.get("title") or not entry.get("published_at")):
+            continue
+        published = parse_date(entry.get("published_at"))
+        if (not published or current - timedelta(hours=24) > published
+                or published > current + timedelta(minutes=5)
+                or (entry.get("source"), entry.get("title")) in accepted_titles):
+            continue
+        merged_rejections[entry["id"]] = entry if entry["id"] not in merged_rejections else {
+            **entry, "first_seen_at": merged_rejections[entry["id"]].get("first_seen_at",
+                                                                  entry.get("first_seen_at"))
+        }
+    # Bound the encrypted history to keep payload size and browser rendering
+    # manageable while prioritizing newly published reports.
+    rejection_log = sorted(merged_rejections.values(),
+                           key=lambda x: x.get("published_at", ""), reverse=True)[:180]
+
     # Encrypted history of actual news selected for overlay delivery.
     # This confirms publication to the viewer feed, NOT OBS output on-air.
     previous_log = prev.get("delivery_log", [])
@@ -1422,6 +1510,7 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
         "items": active,
         "history": history[-300:],
         "delivery_log": delivery_log,
+        "rejection_log": rejection_log,
         # Explain empty output honestly. A working RSS poll can still yield no
         # verified, safely paraphrased national breaking-news candidates.
         "selection_diagnostics": ({
@@ -1449,7 +1538,8 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
         "notice": "선별 송출 서비스이며 전체 속보 목록이나 공적 경보 시스템이 아닙니다.",
     }
     if (active != old_items or output["history"] != old_history or
-            delivery_log != previous_log or output["last_scan_at"] != prev.get("last_scan_at")
+            delivery_log != previous_log or rejection_log != old_rejections
+            or output["last_scan_at"] != prev.get("last_scan_at")
             or output["selection_diagnostics"] != prev.get("selection_diagnostics")
             or output["last_news_source_success_at"] != prev.get("last_news_source_success_at")
             or failures != prev.get("last_check_errors", [])
