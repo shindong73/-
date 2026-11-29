@@ -84,6 +84,19 @@ assert.equal(allowed({
 }),true, "Lee president direct capital-market reform quote must reach OBS");
 assert.equal(allowed({
   kind:"politics",
+  title:"이 대통령, 핵심지역 집값 하락 진단…전월세 장기 안정 전망",
+  source_title:'[속보] 李대통령 "핵심지 부동산 놀랄 정도 떨어져…전월세 장기적 안정"',
+  source:"연합뉴스"
+}),true, "fresh president housing quote safely paraphrased by collector passes OBS validation");
+assert.equal(allowed({
+  kind:"politics",
+  title:"이 대통령, 핵심지역 집값 하락 진단…전월세 장기 안정 전망",
+  source_title:'[단독] 李대통령 "핵심지 부동산 놀랄 정도 떨어져…전월세 장기적 안정"',
+  source:"연합뉴스"
+}),false, "exclusive-source tag still blocks housing quotes");
+
+assert.equal(allowed({
+  kind:"politics",
   title:"오늘 밤 특보 임의 표시",
   source_title:"",
   source:"직접 입력",is_manual:true,id:"manual-test-a"
