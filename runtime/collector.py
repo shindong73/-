@@ -495,6 +495,39 @@ def confirmed_president_headline(title: str) -> bool:
     )
 
 
+# This is a completed presidential appointment approval, not a nominee
+# announcement and not an approval of an *appointment-hearing request*.
+# Verify that the title mentions a ministerial post as well as "임명안 재가".
+# Some Yonhap headlines omit the ministry immediately after the appointee's name.
+def confirmed_presidential_minister_approval(title: str) -> bool:
+    clean = BREAKING_RE.sub("", title, count=1).strip()
+    if (not confirmed_president_headline(clean)
+            or UNCONFIRMED_EVENT_RE.search(clean)
+            or UNCONFIRMED_APPOINTMENT_RE.search(clean)):
+        return False
+    if not re.search(r"법무(?:부)?\s*장관", clean):
+        return False
+    return bool(re.search(
+        r"[가-힣]{2,4}\s*(?:법무(?:부)?\s*장관\s*)?임명안\s*재가", clean
+    ))
+
+
+def rewrite_presidential_minister_approval(title: str) -> str | None:
+    if not confirmed_presidential_minister_approval(title):
+        return None
+    clean = BREAKING_RE.sub("", title, count=1).strip()
+    target = re.search(
+        r"(?P<person>[가-힣]{2,4})\s*"
+        r"(?:법무(?:부)?\s*장관\s*)?임명안\s*재가", clean
+    )
+    if not target:
+        return None
+    person = target.group("person")
+    if re.search(r"공백.{0,15}(?:석\s*달|3\s*개월)|(?:석\s*달|3\s*개월).{0,12}공백", clean):
+        return f"이 대통령, {person} 법무장관 임명안 재가…3개월 공백 해소"
+    return f"이 대통령, {person} 법무장관 임명안 재가"
+
+
 def headline_priority(title: str, *, block_negative: bool = True) -> int:
     """Rule-only desk score. 0 means not a confirmed high-impact national event.
 
@@ -507,6 +540,9 @@ def headline_priority(title: str, *, block_negative: bool = True) -> int:
         return 0
     if UNCONFIRMED_EVENT_RE.search(title) and not confirmed_president_headline(title):
         return 0
+    # A completed presidential approval is a high-priority confirmed action.
+    if confirmed_presidential_minister_approval(title):
+        return 99
     # Direct presidential quotes are attributed statements, not automatically
     # treated as proof that a promised policy has already taken effect.
     if confirmed_president_headline(title):
@@ -676,6 +712,12 @@ def rewrite_headline(original: str) -> str | None:
     title = re.sub(r"\s+", " ", title).strip()
     if not title or len(title) < 8 or len(title) > 130:
         return None
+
+    # Reword a verified appointment approval before the generic presidential
+    # handler, which otherwise fails on non-quoted "임명안 재가" headlines.
+    approved_caption = rewrite_presidential_minister_approval(title)
+    if approved_caption:
+        return approved_caption
 
     # Preserve the speaker and gist without rebroadcasting a publisher's
     # exact quoted headline. Distinguish presidential speech from policy
@@ -1018,7 +1060,14 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
                                item.findtext("{*}published") or item.findtext("{*}updated"))
         if published:
             ages_minutes.append(round((current - published).total_seconds()/60))
-        if not published or not (current - timedelta(minutes=settings["headline_max_age_minutes"]) <= published <= current + timedelta(minutes=5)):
+        # An official ministerial appointment approval reported *today* can
+        # enter shortly after initial publication even if a rewrite fix or
+        # intermittent RSS delay pushed it beyond the ordinary 90-minute TTL.
+        # Other articles keep their configured age limit unchanged.
+        max_age = (max(settings["headline_max_age_minutes"], 180)
+                   if confirmed_presidential_minister_approval(title)
+                   else settings["headline_max_age_minutes"])
+        if not published or not (current - timedelta(minutes=max_age) <= published <= current + timedelta(minutes=5)):
             counters["stale"] += 1
             continue
         # Never replay an old civil-defense issuance as if it were a current

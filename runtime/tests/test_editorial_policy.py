@@ -44,6 +44,70 @@ class EditorialPolicyTests(unittest.TestCase):
         self.assertEqual(results[0]["source"],"연합뉴스")
         self.assertEqual(results[0]["priority"],98)
 
+    def test_today_ministerial_approval_becomes_a_new_broadcast_caption(self):
+        cases = {
+            "[속보] 이 대통령, 이용철 법무장관 임명안 재가‥공백 석 달여 만":
+                "이 대통령, 이용철 법무장관 임명안 재가…3개월 공백 해소",
+            "[속보] 李대통령, 이용철 법무부 장관 임명안 재가":
+                "이 대통령, 이용철 법무장관 임명안 재가",
+            "李대통령, 이용철 임명안 재가…법무장관 공백 3개월여만 해소":
+                "이 대통령, 이용철 법무장관 임명안 재가…3개월 공백 해소",
+            "李대통령, 이용철 법무부장관 임명안 재가":
+                "이 대통령, 이용철 법무장관 임명안 재가",
+        }
+        for title, expected in cases.items():
+            with self.subTest(title=title):
+                self.assertTrue(collector.confirmed_presidential_minister_approval(title))
+                self.assertEqual(collector.headline_priority(title), 99)
+                self.assertEqual(collector.rewrite_headline(title), expected)
+                self.assertNotEqual(collector.clean_title(
+                    collector.BREAKING_RE.sub("", title, count=1)), expected)
+
+    def test_hearing_request_not_falsely_described_as_ministerial_approval(self):
+        for title in (
+            "이 대통령, 이용철 법무장관 인사청문요청안 재가",
+            "李대통령, 이용철 법무장관 임명안 재가 예정",
+            "李대통령, 이용철 법무장관 임명안 재가 가능성",
+            "[단독] 이 대통령, 이용철 법무장관 임명안 재가",
+        ):
+            with self.subTest(title=title):
+                self.assertFalse(collector.confirmed_presidential_minister_approval(title))
+                self.assertIsNone(collector.rewrite_presidential_minister_approval(title))
+
+    def test_mbc_and_yonhap_appointment_rss_after_default_age_window(self):
+        # MBC posted 14:21 KST and Yonhap 14:19 KST on Nov 29.
+        # Even at 15:53 KST, the freshly confirmed appointment should be
+        # accepted, without changing the usual news lifetime.
+        at = datetime(2026, 11, 29, 6, 53, tzinfo=timezone.utc)
+        cases = (
+            ("MBC", "[속보] 이 대통령, 이용철 법무장관 임명안 재가‥공백 석 달여 만",
+             "Sun, 29 Nov 2026 05:21:00 GMT",
+             "이 대통령, 이용철 법무장관 임명안 재가…3개월 공백 해소"),
+            ("연합뉴스", "[속보] 李대통령, 이용철 법무부 장관 임명안 재가",
+             "Sun, 29 Nov 2026 05:19:00 GMT",
+             "이 대통령, 이용철 법무장관 임명안 재가"),
+        )
+        for source, original, published, expected in cases:
+            raw = (
+                "<rss><channel><item><title>" + original + "</title>"
+                "<pubDate>" + published + "</pubDate>"
+                "<link>https://news.google.com/rss/articles/minister-approval</link>"
+                "<source>" + source + " 뉴스</source></item></channel></rss>"
+            )
+            with self.subTest(source=source), patch.object(
+                collector, "get_url", return_value=raw.encode("utf-8")
+            ):
+                selected = collector.fetch_rss(
+                    source, collector.NEWS_FEEDS[source], at,
+                    {"headline_max_age_minutes": 90,
+                     "exclude_unfavorable_dem_news": False}
+                )
+                self.assertEqual(len(selected), 1)
+                self.assertEqual(selected[0]["priority"], 99)
+                self.assertEqual(selected[0]["title"], expected)
+                self.assertEqual(selected[0]["source_title"], original)
+                self.assertTrue(selected[0]["caption_ready"])
+
     def test_presidential_news_bans_remain_effective(self):
         blocked = (
             "[단독]李대통령 “김용범에 자본시장 개혁 전권 부여”",

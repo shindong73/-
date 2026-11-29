@@ -52,6 +52,19 @@ assert.equal(allowed({
 
 assert.equal(allowed({
   kind:"politics",
+  title:"이 대통령, 이용철 법무장관 임명안 재가…3개월 공백 해소",
+  source_title:"[속보] 이 대통령, 이용철 법무장관 임명안 재가‥공백 석 달여 만",
+  source:"MBC"
+}),true,"November 29 confirmed ministerial appointment must pass OBS viewer filters");
+assert.equal(allowed({
+  kind:"politics",
+  title:"이 대통령, 이용철 법무장관 임명안 재가",
+  source_title:"[속보] 李대통령, 이용철 법무부 장관 임명안 재가",
+  source:"연합뉴스"
+}),true,"Yonhap Sino-Korean presidential approval must be displayable");
+
+assert.equal(allowed({
+  kind:"politics",
   title:"최민희 중징계 처분, 당 윤리심판원 의결",
   source_title:'[속보] 민주 윤리심판원 "최민희, 당 품위 훼손‥중징계 의결"',
   source:"MBC"
