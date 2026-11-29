@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex,nofollow,noarchive">
   <title>OBS 뉴스속보 표시 기록</title>
   <link rel="stylesheet" href="./history.css?v=manual-pages-20261127">
-  <script src="./history.js?v=president-pages-20261127d" defer></script>
+  <script src="./history.js?v=encrypted-rejections-20261130a" defer></script>
 </head>
 <body>
   <main class="shell">
@@ -51,6 +51,15 @@
       </table>
     </div>
     <nav id="selected-pages" class="pagination" aria-label="선정된 속보 페이지"></nav>
+    <h2>오늘 자동 수집에서 제외된 기사</h2>
+    <p class="notice">한국시간 오늘 발행된 뉴스 가운데, 수집은 됐지만 속보 기준·유효기간·자막 재작성 때문에 제외된 제목입니다. 중복 검색 결과는 합쳐 표시합니다. 기록은 업데이트 이후부터 쌓이며, 일부 기사는 다른 검색 경로에서 정상 선정됐을 수 있습니다.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>기사 시각 (KST)</th><th>언론사</th><th>기사 원문 제목</th><th>제외 사유</th></tr></thead>
+        <tbody id="rejected"></tbody>
+      </table>
+    </div>
+    <nav id="rejected-pages" class="pagination" aria-label="제외된 기사 페이지"></nav>
     <h2>OBS 자막 표시 시작 기록</h2>
     <div class="table-wrap">
       <table>
