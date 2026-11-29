@@ -208,6 +208,80 @@ class EditorialPolicyTests(unittest.TestCase):
         self.assertIsNone(collector.rewrite_headline(
             '민주당 “국정 운영 전면 비판”'))
 
+    def test_president_housing_and_rent_quote_is_safely_attributed(self):
+        original = ('[속보] 李대통령 "핵심지 부동산 놀랄 정도 떨어져'
+                    '…전월세 장기적 안정"')
+        expected = "이 대통령, 핵심지역 집값 하락 진단…전월세 장기 안정 전망"
+        self.assertTrue(collector.confirmed_president_headline(original))
+        self.assertEqual(collector.headline_priority(original), 98)
+        self.assertEqual(collector.rewrite_headline(original), expected)
+        self.assertNotEqual(expected, original)
+        for variant in (
+            original.replace("李대통령", "李대통령"),
+            original.replace("李대통령", "이 대통령"),
+            original.replace("李대통령", "이재명 대통령"),
+            original.replace("놀랄 정도 떨어져", "크게 하락").replace(
+                "장기적 안정", "장기적으로 안정"),
+        ):
+            with self.subTest(variant=variant):
+                self.assertEqual(collector.rewrite_headline(variant), expected)
+        self.assertEqual(collector.rewrite_headline(
+            '李대통령 "강남 아파트 실거래가 크게 떨어져"'),
+            "이 대통령, 주요 지역 집값 하락세 언급")
+
+    def test_president_housing_quote_discovery_with_verified_sources_and_freshness(self):
+        from urllib.parse import unquote
+        for source in ("KBS", "MBC", "JTBC", "연합뉴스"):
+            urls = [url for publisher,url in collector.PRESIDENT_FEEDS
+                    if publisher == source]
+            self.assertEqual(len(urls), 1)
+            self.assertIn("부동산", unquote(urls[0]))
+            self.assertIn("전월세", unquote(urls[0]))
+        title = '[속보] 李대통령 "핵심지 부동산 놀랄 정도 떨어져…전월세 장기적 안정"'
+        expected = "이 대통령, 핵심지역 집값 하락 진단…전월세 장기 안정 전망"
+        at = datetime(2026, 11, 29, 7, 52, tzinfo=timezone.utc)
+        for publisher in ("MBC", "연합뉴스"):
+            raw = (
+                "<rss><channel><item><title>" + title.replace('"', '&quot;') + "</title>"
+                "<pubDate>Sun, 29 Nov 2026 07:45:00 GMT</pubDate>"
+                "<link>https://news.google.com/rss/articles/president-housing"
+                + publisher + "</link>"
+                "<source>" + publisher + " 뉴스</source></item></channel></rss>"
+            )
+            with self.subTest(publisher=publisher), patch.object(
+                collector, "get_url", return_value=raw.encode("utf-8")
+            ):
+                selected = collector.fetch_rss(
+                    publisher, collector.NEWS_FEEDS[publisher], at,
+                    {"headline_max_age_minutes":90,
+                     "exclude_unfavorable_dem_news":False}
+                )
+            self.assertEqual(len(selected), 1)
+            self.assertEqual(selected[0]["title"], expected)
+            self.assertEqual(selected[0]["priority"], 98)
+            self.assertEqual(selected[0]["source_title"], title)
+            self.assertEqual(selected[0]["source"], publisher)
+        # Repackaged historical presidential remarks must not appear as new.
+        old = raw.replace("Sun, 29 Nov 2026 07:45:00 GMT",
+                          "Tue, 03 Nov 2026 01:51:00 GMT")
+        with patch.object(collector, "get_url", return_value=old.encode("utf-8")):
+            selected = collector.fetch_rss(
+                "연합뉴스", collector.NEWS_FEEDS["연합뉴스"], at,
+                {"headline_max_age_minutes":90,
+                 "exclude_unfavorable_dem_news":False}
+            )
+        self.assertEqual(selected, [])
+
+    def test_president_property_quote_still_respects_hard_exclusions(self):
+        for original in (
+            '[단독] 李대통령 "핵심지 부동산 떨어져…전월세 장기적 안정"',
+            '李대통령 "북한 미사일 대응…전월세 장기적 안정"',
+            '李대통령 "선관위 부정선거…전월세 장기적 안정"',
+            '李대통령 "혁신당 정책…전월세 장기적 안정"',
+        ):
+            with self.subTest(original=original):
+                self.assertEqual(collector.headline_priority(original), 0)
+
     def test_generic_government_still_requires_no_foreign_context(self):
         self.assertTrue(collector.political_ok(
             "정부, 청년 주거지원 확대 발표", block_negative=True))
