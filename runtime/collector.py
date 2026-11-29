@@ -1325,6 +1325,7 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
         old_rejections = []
     rejected_now: list[dict] = []
     new = []
+    news: list[dict] = []
     failures = []
     news_source_successes = 0
     eligible_feed_articles = 0
