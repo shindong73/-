@@ -94,7 +94,7 @@ ETHICS_FEEDS = [
 PRESIDENT_FEEDS = [
     (source, "https://news.google.com/rss/search?" + urlencode({
         "q": f'site:{domain} ("이 대통령" OR "이재명 대통령" OR "李대통령" OR "李대통령") '
-             '(지시 OR 발언 OR 위임 OR 부여 OR 정책 OR 개혁 OR 국정과제 OR 속보) when:4h',
+             '(지시 OR 발언 OR 위임 OR 부여 OR 정책 OR 개혁 OR 국정과제 OR 부동산 OR 집값 OR 전월세 OR 주택 OR 실거래 OR 속보) when:4h',
         "hl": "ko", "gl": "KR", "ceid": "KR:ko"
     }))
     for source, domain in (
@@ -680,6 +680,20 @@ def _polish_presidential_quote(quote_text: str) -> str | None:
     first = re.split(r"\s*[.…‥]{1,3}\s*", quote_text, maxsplit=1)[0].strip()
     if not 8 <= len(first) <= 85:
         return None
+    # Preserve both clauses when a presidential quote describes perceived
+    # house-price changes AND a long-term outlook for rental stability.
+    # The terms '진단' and '전망' attribute these assessments to the speaker:
+    # they do not independently claim the market actually fell or stabilized.
+    housing = bool(re.search(r"핵심지|핵심\s*지역|강남|집값|부동산|실거래|주택", first)
+                   and re.search(r"떨어|하락|조정", first))
+    rental = bool(re.search(r"전\s*[·ㆍ]?\s*월세|전월세|전세|월세", quote_text)
+                  and re.search(r"장기.{0,8}안정|안정.{0,8}장기", quote_text))
+    if housing and rental:
+        return "이 대통령, 핵심지역 집값 하락 진단…전월세 장기 안정 전망"
+    if housing:
+        return "이 대통령, 주요 지역 집값 하락세 언급"
+    if re.search(r"전\s*[·ㆍ]?\s*월세|전월세|전세|월세", first) and rental:
+        return "이 대통령, 전월세 시장 장기 안정 전망"
     for ending, replacement in (
         ("해야 한다", "필요성 강조"),
         ("해야", "필요성 강조"),
