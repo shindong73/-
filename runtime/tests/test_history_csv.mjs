@@ -22,6 +22,14 @@ assert.ok(source.includes("const displayedIds=new Set(displayed.map(r=>r.id))"),
 const html=readFileSync(join(root,'history.html'),'utf8');
 assert.ok(html.includes('id="selected"'), 'Selected headlines need a separate audit table');
 assert.ok(html.includes('id="shown"'), 'Actual displayed captions need a separate table');
+assert.ok(html.includes('id="rejected"') && html.includes('id="rejected-pages"'),
+  'Encrypted rejection audit must have a separate paginated table');
+assert.ok(source.includes('Array.isArray(data.rejection_log)'),
+  'Rejected titles must load only from decrypted private feed');
+assert.ok(source.includes('pager(\'rejected-pages\''),
+  'Rejected article table must paginate for long audit histories');
+assert.ok(html.includes('오늘 자동 수집에서 제외된 기사'),
+  'Audit panel must explicitly distinguish excluded articles from selected news');
 assert.ok(html.includes('id="selected-pages"') && html.includes('id="shown-pages"'),
   'Both server selected and actual shown captions must have independent page controls');
 assert.ok(source.includes('const PAGE_SIZE = 15;'), 'Paginate audit results 15 per page');

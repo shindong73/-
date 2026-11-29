@@ -181,6 +181,78 @@ class CollectorTests(unittest.TestCase):
             self.assertNotIn('KBS', results[0]['title'])
             self.assertEqual(collector.fetch_rss('MBC', 'unused', T, SETTINGS), [])
 
+    def test_same_day_rejections_are_auditable_but_not_plaintext_logged(self):
+        import contextlib
+        import io
+        from html import escape
+        quotes = [
+            ('[속보] 이 대통령 "주택 공급은 앞으로 계속 고민해봐야 한다고 생각"',
+             '자막 문구 재작성 실패'),
+            ('[단독] 국회, 예산안 가결', '사용자 제외 주제'),
+            ('국민의힘 “정부 정책을 강하게 비판”', '주요 속보 선정 기준 미충족'),
+        ]
+        rss = "<rss><channel>"
+        for i, (title, _) in enumerate(quotes):
+            rss += (
+                "<item><title>" + escape(title) + "</title>"
+                "<pubDate>Sun, 22 Nov 2026 00:59:00 GMT</pubDate>"
+                "<link>https://news.google.com/rss/articles/rejected" + str(i) + "</link>"
+                "<source>KBS 뉴스</source></item>"
+            )
+        rss += (
+            "<item><title>[속보] 국회, 예산안 가결</title>"
+            "<pubDate>Sun, 22 Nov 2026 00:59:00 GMT</pubDate>"
+            "<link>https://news.google.com/rss/articles/approved</link>"
+            "<source>KBS 뉴스</source></item>"
+        )
+        rss += (
+            "<item><title>정부, 주택정책 개편 시행</title>"
+            "<pubDate>Sat, 21 Nov 2026 00:59:00 GMT</pubDate>"
+            "<link>https://news.google.com/rss/articles/yesterday</link>"
+            "<source>KBS 뉴스</source></item>"
+        )
+        rss += "</channel></rss>"
+        stdout = io.StringIO()
+        with patch.object(collector, 'get_url', return_value=rss.encode('utf-8')):
+            with contextlib.redirect_stdout(stdout):
+                found = collector.fetch_rss('KBS', collector.NEWS_FEEDS['KBS'],
+                                            T, SETTINGS)
+        self.assertIsInstance(found, list)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(len(found.rejections), 3)
+        self.assertEqual(
+            [(e['title'], e['reason']) for e in found.rejections], quotes)
+        for title, _ in quotes:
+            self.assertNotIn(title, stdout.getvalue(),
+                             'public GitHub logs must expose only aggregate counts')
+        for entry in found.rejections:
+            self.assertEqual(entry['source'], 'KBS')
+            self.assertEqual(entry['published_at'], '2026-11-22T00:59:00Z')
+
+    def test_rejections_survive_in_private_payload_and_deduplicate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            article = {
+                'id':'KBS-rejected-test','source':'KBS',
+                'title':'[속보] 이 대통령 “장기적으로 해결이 쉽지 않을 문제”',
+                'reason':'자막 문구 재작성 실패',
+                'published_at':collector.iso(T),
+                'first_seen_at':collector.iso(T)
+            }
+            with patch.object(collector,'CONFIG_PATH',root/'config.json'), \
+                 patch.object(collector,'STORE_PATH',root/'state.json'), \
+                 patch.object(collector,'OUT_PATH',root/'payload.json'), \
+                 patch.object(collector,'now_utc',return_value=T), \
+                 patch.object(collector,'fetch_rss',
+                     return_value=collector.AuditedRSS([], [article])):
+                output=collector.run('live')
+                self.assertEqual(len(output['rejection_log']),1)
+                repeated=collector.run('live')
+                self.assertEqual(len(repeated['rejection_log']),1)
+                persisted=json.loads((root/'payload.json').read_text())
+                self.assertEqual(persisted['rejection_log'][0]['reason'],
+                                 '자막 문구 재작성 실패')
+
     def test_usgs_is_disabled_and_never_requests_network(self):
         # Retired integration must never resurrect even if called directly.
         with patch.object(collector, "get_url", side_effect=AssertionError("USGS called")):

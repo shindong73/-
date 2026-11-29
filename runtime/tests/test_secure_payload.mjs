@@ -24,6 +24,12 @@ try {
     history:[{title:'국정원장 인선 발표',published_at:'2026-11-23T07:00:00Z'}],
     delivery_log:[{id:'story',title:'국정원장 인선 발표',kind:'politics',
                   detected_at:'2026-11-23T07:07:00Z'}],
+    rejection_log:[{
+      id:'rejected-a',source:'JTBC',
+      title:'이 대통령, 기사로 선정되지 않은 뉴스 인용',
+      reason:'자막 문구 재작성 실패',
+      published_at:'2026-11-23T07:06:00Z'
+    }],
     generated_at:'2026-11-23T07:07:00Z',
     last_scan_at:'2026-11-23T07:08:00Z',
     last_news_source_success_at:'2026-11-23T07:08:00Z',
@@ -42,6 +48,8 @@ try {
   const cipherFile=join(temp,'data','payload.enc.json');
   const first=readFileSync(cipherFile,'utf8');
   assert.ok(!first.includes('국정원장'), 'plain headlines must not be published');
+  assert.ok(!first.includes('기사로 선정되지 않은 뉴스'),
+    'rejected headlines must also be encrypted, never publicly readable');
   assert.ok(existsSync(join(temp,'_deploy','history.html')));
   run('restore');
   const recovered=JSON.parse(readFileSync(join(temp,'private','payload.json'),'utf8'));
