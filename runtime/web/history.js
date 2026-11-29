@@ -6,13 +6,13 @@
   // Fixed first-party Cloudflare endpoint; never send credentials to query-provided hosts.
   const LOG_API = new URLSearchParams(location.search).get('logApi') === 'off'
     ? '' : 'https://shindong-news-minute-trigger.kkireutv.workers.dev/caption-log';
-  let remote = [], local = [], displayed = [], selected = [];
+  let remote = [], local = [], displayed = [], selected = [], rejected = [];
   let refreshing = false, remoteError = '', remoteLimited = false;
   let scanError = '', scanAt = '', newsSuccessAt = '', scanFailures = [];
   let selectionDiagnostics = {};
   let captionKeyPromise = null;
   const PAGE_SIZE = 15;
-  let selectedPage = 1, shownPage = 1;
+  let selectedPage = 1, shownPage = 1, rejectedPage = 1;
   const dateKst = value => {
     const n = Date.parse(value || '');
     return Number.isFinite(n) ? new Date(n).toLocaleString('ko-KR', {
@@ -156,6 +156,38 @@
       td.colSpan=4; selectedBody.appendChild(tr);
     }
     pager('selected-pages',selectedRows.length,selectedPage,n=>{selectedPage=n;});
+    // An encrypted, deduplicated audit of what automated RSS rejected.
+    // Korean date (UTC+09:00) is deliberately computed from the article
+    // publication time, not the last GitHub run's wall-clock time.
+    const dayKst = value => {
+      const stamp=Date.parse(value || '');
+      return Number.isFinite(stamp)
+        ? new Date(stamp + 9*3600000).toISOString().slice(0,10) : '';
+    };
+    const today=dayKst(new Date().toISOString());
+    const rejectedRows=rejected.filter(r => dayKst(r.published_at)===today)
+      .filter(r=> !q || String(r.title||'').toLowerCase().includes(q) ||
+        String(r.source||'').toLowerCase().includes(q) ||
+        String(r.reason||'').toLowerCase().includes(q));
+    rejectedPage=Math.min(Math.max(1,rejectedPage),
+      Math.max(1,Math.ceil(rejectedRows.length/PAGE_SIZE)));
+    const rejectedBody=$('rejected');
+    rejectedBody.replaceChildren();
+    for(const r of rejectedRows.slice((rejectedPage-1)*PAGE_SIZE,
+                                      rejectedPage*PAGE_SIZE)){
+      const tr=document.createElement('tr');
+      cell(tr,dateKst(r.published_at));
+      cell(tr,r.source || '—');
+      cell(tr,r.title);
+      cell(tr,r.reason || '미분류');
+      rejectedBody.appendChild(tr);
+    }
+    if(!rejectedRows.length){
+      const tr=document.createElement('tr');
+      const td=cell(tr,'오늘 기록된 제외 기사가 없습니다. 이 기록은 기능 배포 이후부터 누적됩니다.');
+      td.colSpan=4; rejectedBody.appendChild(tr);
+    }
+    pager('rejected-pages',rejectedRows.length,rejectedPage,n=>{rejectedPage=n;});
     $('selected-count').textContent=selected.length+'건';
     $('shown-count').textContent=displayed.length+'건';
     $('remote-count').textContent=remote.length+'건';
@@ -243,6 +275,9 @@
         ? data.selection_diagnostics : {};
       // Keep the authoritative selected feed separate from actual display logs.
       // The collection trail is visible even if the optional KV binding is absent.
+      rejected=(Array.isArray(data.rejection_log) ? data.rejection_log : [])
+        .filter(x=>x && x.id && x.title && x.reason && x.published_at)
+        .sort((a,b)=>Date.parse(b.published_at)-Date.parse(a.published_at));
       selected=(Array.isArray(data.delivery_log) ? data.delivery_log : [])
         .filter(x=>x && x.id && x.title && !x.is_test)
         .sort((a,b)=>Date.parse(b.detected_at || b.published_at) -
@@ -268,7 +303,7 @@
     }
   }
   $('query').addEventListener('input',()=>{
-    selectedPage=1; shownPage=1; render();
+    selectedPage=1; shownPage=1; rejectedPage=1; render();
   });
   $('manual-open').addEventListener('click',async()=>{
     const title=$('manual-caption-text').value.trim().replace(/\s+/g,' ');
