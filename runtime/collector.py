@@ -598,6 +598,17 @@ def unfavorable_democrat_report(title: str) -> bool:
         return False
     if confirmed_presidential_minister_approval(title):
         return False
+    # Reporting that the president criticised an opposing party is not an
+    # adverse report *about* the governing party. Preserve the president's
+    # attributed statements unless the title also alleges government misconduct.
+    if (confirmed_president_headline(title)
+            and re.search(r"국민의힘|국힘|야당", title)
+            and re.search(r"비판|질타|지적", title)
+            and not re.search(r"의혹|비리|불법|부패|특혜|논란", title)):
+        return False
+    # Avoid treating a clean-government proposal as misconduct by the actor.
+    if re.search(r"부패\s*(?:척결|방지|근절)|비리\s*(?:근절|방지)", title):
+        return False
     return True
 
 
@@ -694,6 +705,9 @@ def _polish_factual_actor_clause(title: str) -> str | None:
     elif verb in ("발표", "공개", "대책 발표", "공식 발표"):
         # Compact newsroom label, not a grammatical subordinate clause.
         caption = f"{topic}…{short_actor} {verb}"
+    elif verb in ("공포", "선포", "승인", "재가", "발의", "제출",
+                  "지시", "임명", "지명", "수용", "거부"):
+        caption = f"{topic}…{short_actor} {verb}"
     else:
         caption = f"{short_actor}, {topic} {verb}"
     return caption if 9 <= len(caption) <= 72 and caption != title else None
@@ -737,6 +751,9 @@ def _polish_presidential_quote(quote_text: str) -> str | None:
     ):
         if first.endswith(ending):
             topic = first[:-len(ending)].strip(" ,，:：")
+            if ending in ("강화하겠다", "개선하겠다", "확대하겠다",
+                          "시행하겠다") and topic.endswith(("을", "를")):
+                topic = topic[:-1]
             if len(topic) >= 5:
                 return f"이 대통령, {topic} {replacement}"[:72]
     # Appending "...라고 밝혀" to a quote is not a rewrite.
