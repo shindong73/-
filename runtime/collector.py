@@ -122,6 +122,18 @@ WARNING_FEEDS = [
 ]
 
 
+# Additional discovery only: GPT determines actual severity and urgency.
+DISASTER_FEEDS = [
+    (source, "https://news.google.com/rss/search?" + urlencode({
+        "q": f'site:{domain} (중대재해 OR 산업재해 OR 대형화재 OR 산불 OR 붕괴 OR 폭발 OR 침수 OR 홍수 OR 태풍 OR 지진 OR 열차사고 OR 여객기 OR 여객선 OR 인명피해 OR 위급재난문자 OR 긴급재난문자 OR 대피명령 OR 대피령 OR 산사태) when:2h',
+        "hl": "ko", "gl": "KR", "ceid": "KR:ko"
+    }))
+    for source, domain in (
+        ("KBS", "news.kbs.co.kr"), ("MBC", "imnews.imbc.com"),
+        ("JTBC", "news.jtbc.co.kr"), ("연합뉴스", "yna.co.kr")
+    )
+]
+
 # Select verified recent politics articles with or without a breaking badge.
 BREAKING_RE = re.compile(r"(?:\[\s*(?:(?:긴급\s*)?속보|긴급)\s*\]|\(\s*속보\s*\)|【\s*속보\s*】|^\s*(?:속보|긴급)\s*[:：])", re.I)
 POLITICAL_RE = re.compile(
@@ -1240,7 +1252,7 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
     for item in candidates:
         counters["raw"] += 1
         title = clean_title(item.findtext("title") or item.findtext("{*}title") or "")
-        warning_title = confirmed_warning_caption(title)
+        warning_title = None if (ai_mode and excluded_ticker_topic(title)) else confirmed_warning_caption(title)
         # A fresh RSS timestamp cannot reset an already-known decision clock.
         if not ai_mode and repeated_old_decision(title, current):
             counters["stale"] += 1
@@ -1332,6 +1344,7 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
             "link": link,
             "is_test": False,
             "is_breaking": bool(BREAKING_RE.search(title)),
+            **({"disaster_discovery": True} if ai_mode and (source, url) in DISASTER_FEEDS else {}),
         })
     # Keep titles in the encrypted audit only. Public Actions logs show counts.
     youngest = min(ages_minutes) if ages_minutes else "n/a"
@@ -1445,6 +1458,10 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
                 or excluded_ticker_topic(old.get("title", ""))
                 or repeated_old_decision(original_title, current)):
             continue
+        if old.get("kind") == "disaster":
+            published = parse_date(old.get("published_at"))
+            if not ai_verified or not published or published < current - timedelta(minutes=30):
+                continue
         if old.get("kind") == "warning":
             if confirmed_warning_caption(original_title) != old.get("title"):
                 continue
@@ -1492,6 +1509,8 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
         requests += ETHICS_FEEDS
         requests += PRESIDENT_FEEDS
         requests += WARNING_FEEDS
+        if ai_mode:
+            requests += DISASTER_FEEDS
         requests += [("JTBC", JTBC_BACKUP), ("JTBC", JTBC_POLITICS_SEARCH)]
         # MBC direct feed currently delivers malformed XML; no longer block
         # the rest of collection waiting for its repeated parse failure.
@@ -1588,7 +1607,7 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
             seen[item["id"]] = iso(current)
             if item["kind"] == "politics" and not ai_verified:
                 item = {**item, "rules_approved": True}
-            if item["kind"] in ("politics", "warning"):
+            if item["kind"] in ("politics", "warning", "disaster"):
                 if item["kind"] == "politics":
                     politics_added += 1
                 history.append({"title": item["title"], "published_at": item["published_at"],

@@ -263,3 +263,9 @@ assert.equal(allowed({...aiApproved,title:aiApproved.source_title}),false);
 assert.equal(allowed({...aiApproved,priority:100}),false);
 assert.equal(allowed({...aiApproved,title:"bad\ncaption text"}),false);
 console.log("AI-approved viewer gate tests OK");
+
+const disasterApproved={...aiApproved,kind:"disaster",priority:110,title:"가상 공장 화재, 소방 대응 중",source_title:"가상 공장 대형 화재로 소방 대응"};
+assert.equal(allowed(disasterApproved),true);
+assert.equal(allowed({...disasterApproved,priority:90}),false);
+assert.equal(allowed({...disasterApproved,kind:"politics"}),false);
+assert.equal(allowed({...disasterApproved,source:"USGS"}),false);

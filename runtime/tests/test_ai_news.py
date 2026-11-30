@@ -72,3 +72,20 @@ class TestAIReview(unittest.TestCase):
     def test_missing_key_fails_closed(self):
         self.assertEqual(review_candidates([self.article],[],{}, {},self.now,
                          lambda *_:self.fail("called model"))[2],"missing_key")
+
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_disaster_classification_and_expiry(self):
+        def reply(payload,key):
+            r=self.reply(payload,key)
+            r["output"][0]["content"][0]["text"]=json.dumps({"decisions":[
+                {"id":"a","selected":True,"caption":"가상 공장 화재, 소방 대응 중","priority":110,"reason":"긴급 재난"}]})
+            return r
+        from datetime import timedelta
+        article={**self.article,"source_title":"가상 공장 대형 화재로 소방 대응","disaster_discovery":True}
+        result,_,status=review_candidates([article],[],{}, {},self.now,reply)
+        self.assertEqual(status,"ok")
+        self.assertEqual(result[0]["kind"],"disaster")
+        self.assertEqual(result[0]["priority"],110)
+        stale={**article,"published_at":(self.now-timedelta(minutes=31)).isoformat()}
+        result,_,status=review_candidates([stale],[],{}, {},self.now,reply)
+        self.assertEqual(result,[])
