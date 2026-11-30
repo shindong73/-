@@ -425,7 +425,7 @@ CONFIRMED_NATIONAL_ACTION_RE = re.compile(
     r"(?:국회|정부|대통령실|청와대|대통령|헌법재판소|헌재|대법원|국무회의|"
     r"특검|검찰|기획재정부|금융위원회|금융당국)"
     r".{0,65}?(?:가결|부결|의결|통과|선고|판결|파면|기각|구속|체포|기소|"
-    r"최종\s*확정|공식\s*발표|발효|공포|시행|제정|개정|항소|상고)"
+    r"최종\s*확정|공식\s*발표|발효|공포|시행|승인|재가|지시|제정|개정|항소|상고)"
 )
 UNCONFIRMED_EVENT_RE = re.compile(
     r"(?:인사|사퇴|교체|임명|경질|발탁)설|수사\s*착수설|발표설|확대설|시행설|"
@@ -442,7 +442,7 @@ ROUTINE_EVENT_RE = re.compile(
 # a cabinet reshuffle. Include concrete policy, legislative and investigative
 # developments; unchanged bans and non-factual speculation still take priority.
 SUBSTANTIVE_NEWS_ACTION_RE = re.compile(
-    r"공식\s*발표|대책\s*발표|발표|공개|채택|의결|가결|부결|확정|결정|"
+    r"공식\s*발표|대책\s*발표|발표|공개|채택|의결|가결|부결|확정|결정|승인|재가|지시|공포|선포|"
     r"시행|도입|폐지|확대|축소|인상|인하|개편|합의|타결|결렬|"
     r"심사\s*착수|심사\s*시작|심의\s*시작|수사\s*착수|"
     r"압수수색|기소|불기소|체포|구속|구속영장|항소|상고|"
