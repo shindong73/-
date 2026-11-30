@@ -254,3 +254,12 @@ assert.equal(allowed({kind:"weather",title:"전국 날씨"}),false,
 assert.equal(allowed(null),false);
 
 console.log("OBS rules-only display safeguards OK");
+
+const aiApproved={kind:"politics",title:"정부, 새 국가 정책 공개",source_title:"정부가 새로운 국가 정책을 발표",source:"KBS",priority:90,caption_ready:true,review_engine:"openai-v1"};
+assert.equal(allowed(aiApproved),true);
+assert.equal(allowed({...aiApproved,caption_ready:false}),false);
+assert.equal(allowed({...aiApproved,source:"unverified"}),false);
+assert.equal(allowed({...aiApproved,title:aiApproved.source_title}),false);
+assert.equal(allowed({...aiApproved,priority:100}),false);
+assert.equal(allowed({...aiApproved,title:"bad\ncaption text"}),false);
+console.log("AI-approved viewer gate tests OK");

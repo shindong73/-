@@ -43,3 +43,32 @@ class TestAIReview(unittest.TestCase):
         self.assertEqual(review_candidates([self.article],[],seen,state,self.now,fail)[2],"request_failed")
         self.assertEqual(seen,{})
         self.assertEqual(review_candidates([self.article],[],seen,state,self.now,fail)[2],"backoff")
+
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_rejected_article_not_retried(self):
+        def reply(payload,key):
+            r=self.reply(payload,key)
+            r["output"][0]["content"][0]["text"]=json.dumps({"decisions":[
+                {"id":"a","selected":False,"caption":"","priority":0,"reason":"후속 해설"}]})
+            return r
+        seen={}
+        state={}
+        result,rejections,status=review_candidates([self.article],[],seen,state,self.now,reply)
+        self.assertEqual(status,"ok")
+        self.assertEqual(result,[])
+        self.assertEqual(rejections[0]["reason"],"후속 해설")
+        self.assertIn("a",seen)
+        self.assertEqual(review_candidates([self.article],[],seen,state,self.now,
+                         lambda *_:self.fail("called model"))[2],"idle")
+
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_invalid_response_fails_closed(self):
+        result,rejections,status=review_candidates([self.article],[],{}, {},self.now,
+            lambda *_:{"status":"incomplete","usage":{"input_tokens":500,"output_tokens":100}})
+        self.assertEqual(status,"request_failed")
+        self.assertEqual(result,[])
+
+    @patch.dict(os.environ,{"OPENAI_API_KEY":""})
+    def test_missing_key_fails_closed(self):
+        self.assertEqual(review_candidates([self.article],[],{}, {},self.now,
+                         lambda *_:self.fail("called model"))[2],"missing_key")
