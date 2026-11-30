@@ -656,7 +656,7 @@ class EditorialPolicyTests(unittest.TestCase):
             "헌재, 주요 탄핵심판 최종 선고",
             "재판부, 헌재 무력화 시도 인정해 징역 3년 선고",
             "특검, 관련 사건 새로운 증거 최초 공개",
-            "대법원, 판결문 공개…핵심 증거와 결론",
+            "대법원, 새 증거 최초 공개…핵심 증거와 결론",
         )
         for title in titles:
             with self.subTest(title=title):
