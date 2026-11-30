@@ -13,6 +13,92 @@ CFG = {"headline_max_age_minutes": 180, "exclude_unfavorable_dem_news": True}
 
 
 class EditorialPolicyTests(unittest.TestCase):
+    def test_editorial_negative_filter_can_be_enabled_without_hiding_confirmed_rulings(self):
+        self.assertTrue(collector.read_json(collector.CONFIG_PATH, {}).get(
+            "exclude_unfavorable_dem_news"))
+        negative = (
+            "[속보] 민주당 공천 특혜 의혹 수사 착수",
+            "여당 지도부 당내 논란에 비판 확산",
+            "李대통령 지지율 급락 논란",
+            "대통령실 인사 비리 의혹 제기",
+            "김민석 총리 특혜 의혹 논란",
+            "최민희 최고위원 비리 의혹 조사",
+        )
+        for title in negative:
+            with self.subTest(title=title):
+                self.assertTrue(collector.unfavorable_democrat_report(title))
+                self.assertFalse(collector.political_ok(title, block_negative=True))
+        protected = (
+            "민주당 윤리심판원, 최민희 최고위원 중징계 의결",
+            "이 대통령, 이용철 법무장관 임명안 재가",
+            "이 대통령, 국민의힘 책임론 강하게 비판",
+            "대통령실, 부패 척결 방안 공식 발표",
+        )
+        for title in protected:
+            with self.subTest(title=title):
+                self.assertFalse(collector.unfavorable_democrat_report(title))
+                self.assertTrue(collector.political_ok(title, block_negative=True))
+        self.assertTrue(collector.political_ok(
+            "여당 지도부 당내 논란에 비판 확산", block_negative=False))
+
+    def test_additional_confirmed_news_actions_use_broadcast_paraphrases(self):
+        cases = (
+            ("[속보] 정부, 공공주택 계획 승인",
+             "공공주택 계획…정부 승인"),
+            ("대통령실, 재난 대응 조치 지시",
+             "재난 대응 조치…대통령실 지시"),
+            ("국회, 민생지원 법안 제출",
+             "민생지원 법안…국회 제출"),
+            ("이 대통령, 취약계층 지원 확대 지시",
+             "취약계층 지원 확대…이 대통령 지시"),
+            ('이 대통령 “청년 지원을 강화하겠다”',
+             "이 대통령, 청년 지원 강화 방침 밝혀"),
+            ('李대통령 “주거 정책을 개선하겠다”',
+             "이 대통령, 주거 정책 개선 의지 밝혀"),
+            ('이 대통령 “지원 절차를 간소화해 시행하겠다”',
+             "이 대통령, 지원 절차를 간소화해 시행 방침 밝혀"),
+        )
+        for original, caption in cases:
+            with self.subTest(original=original):
+                self.assertEqual(collector.rewrite_headline(original), caption)
+                self.assertNotEqual(original, caption)
+                self.assertGreater(collector.headline_priority(original), 0)
+        # An unattributed opinion, a rumor, and editorially excluded reports
+        # may not be reworded into ostensibly confirmed government actions.
+        for uncertain in (
+            "정부, 민생 지원 확대 검토",
+            "여당, 장관 임명 가능성 제기",
+            "민주당, 내부 비리 의혹",
+        ):
+            with self.subTest(uncertain=uncertain):
+                self.assertEqual(collector.headline_priority(
+                    uncertain, block_negative=True), 0)
+
+    def test_optional_negative_filter_in_verified_rss_rejection_audit(self):
+        from xml.sax.saxutils import escape
+        at = datetime(2026, 11, 30, 0, 2, tzinfo=timezone.utc)
+        included = "[속보] 민주당 윤리심판원, 최민희 최고위원 중징계 의결"
+        excluded = "[속보] 민주당 공천 특혜 의혹 수사 착수"
+        body = "<rss><channel>"
+        for index, title in enumerate((included, excluded)):
+            body += ("<item><title>" + escape(title) + "</title>"
+                     "<pubDate>Sun, 29 Nov 2026 23:59:00 GMT</pubDate>"
+                     "<link>https://news.google.com/rss/articles/editorial-" +
+                     str(index) + "</link><source>연합뉴스</source></item>")
+        body += "</channel></rss>"
+        with patch.object(collector, "get_url", return_value=body.encode("utf-8")):
+            results = collector.fetch_rss(
+                "연합뉴스", collector.NEWS_FEEDS["연합뉴스"], at,
+                {"headline_max_age_minutes":90,
+                 "exclude_unfavorable_dem_news":True})
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["priority"], 92)
+        self.assertTrue(any(
+            e["title"] == excluded and
+            e["reason"] == "민주당 관련 부정적 보도 편집 제외"
+            for e in results.rejections
+        ))
+
     def test_sino_korean_president_quote_selected_from_yonhap(self):
         from urllib.parse import unquote
         headline = "[속보]李대통령 “김용범에 자본시장 개혁 전권 부여…핵심 국정과제”"
