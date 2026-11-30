@@ -180,10 +180,17 @@ def excluded_ticker_topic(title: str) -> bool:
 
 # Conservative editorial exclusion: title-only rules have false positives and false negatives.
 # The overlay must not be described as neutral or comprehensive news coverage.
-DEM_ACTORS = re.compile(r"더불어민주당|민주당|이재명|정청래|김민석|대통령실|현\s*정부|집권여당")
+DEM_ACTORS = re.compile(
+    r"더불어민주당|민주당|민주\s*진영|여당|집권\s*여당|與\s*(?:대표|의원|지도부)|"
+    r"이재명|[李李]\s*대통령|이\s*대통령|정청래|김민석|최민희|"
+    r"대통령실|현\s*정부|국정\s*운영"
+)
 NEGATIVE_TERMS = re.compile(
     r"압수수색|소환|구속|체포|기소|유죄|징역|실형|비리|부패|뇌물|"
-    r"사퇴|사임|징계|제명|불법|위법|벌금|당내\s*논란|공천\s*의혹|지지율\s*하락"
+    r"사퇴|사임|징계|제명|불법|위법|벌금|당내\s*논란|공천\s*의혹|"
+    r"지지율\s*(?:하락|급락)|의혹|논란|비판|비난|공방|반발|책임론|"
+    r"문책|질타|특혜|실패|부실|무능|사과\s*(?:요구|촉구)|"
+    r"탄핵\s*(?:요구|촉구)|수사\s*(?:요구|촉구)"
 )
 # Headline-only editorial selection is fallible; negative terms for unrelated
 # public figures do not necessarily indicate criticism of the governing party.
@@ -418,7 +425,7 @@ CONFIRMED_NATIONAL_ACTION_RE = re.compile(
     r"(?:국회|정부|대통령실|청와대|대통령|헌법재판소|헌재|대법원|국무회의|"
     r"특검|검찰|기획재정부|금융위원회|금융당국)"
     r".{0,65}?(?:가결|부결|의결|통과|선고|판결|파면|기각|구속|체포|기소|"
-    r"최종\s*확정|공식\s*발표|발효|공포|시행|제정|개정|항소|상고)"
+    r"최종\s*확정|공식\s*발표|발효|공포|시행|승인|재가|지시|제정|개정|항소|상고)"
 )
 UNCONFIRMED_EVENT_RE = re.compile(
     r"(?:인사|사퇴|교체|임명|경질|발탁)설|수사\s*착수설|발표설|확대설|시행설|"
@@ -435,7 +442,7 @@ ROUTINE_EVENT_RE = re.compile(
 # a cabinet reshuffle. Include concrete policy, legislative and investigative
 # developments; unchanged bans and non-factual speculation still take priority.
 SUBSTANTIVE_NEWS_ACTION_RE = re.compile(
-    r"공식\s*발표|대책\s*발표|발표|공개|채택|의결|가결|부결|확정|결정|"
+    r"공식\s*발표|대책\s*발표|발표|공개|채택|의결|가결|부결|확정|결정|승인|재가|지시|공포|선포|"
     r"시행|도입|폐지|확대|축소|인상|인하|개편|합의|타결|결렬|"
     r"심사\s*착수|심사\s*시작|심의\s*시작|수사\s*착수|"
     r"압수수색|기소|불기소|체포|구속|구속영장|항소|상고|"
@@ -578,6 +585,33 @@ def headline_priority(title: str, *, block_negative: bool = True) -> int:
     return 0
 
 
+def unfavorable_democrat_report(title: str) -> bool:
+    """Editorial omission for non-confirmed adverse partisan reports.
+
+    Preserve the user's explicitly requested coverage of final national
+    personnel decisions and formal national-party disciplinary rulings.
+    This is selective curation, not a neutral or comprehensive news feed.
+    """
+    if not (DEM_ACTORS.search(title) and NEGATIVE_TERMS.search(title)):
+        return False
+    if confirmed_major_party_discipline(title):
+        return False
+    if confirmed_presidential_minister_approval(title):
+        return False
+    # Reporting that the president criticised an opposing party is not an
+    # adverse report *about* the governing party. Preserve the president's
+    # attributed statements unless the title also alleges government misconduct.
+    if (confirmed_president_headline(title)
+            and re.search(r"국민의힘|국힘|야당", title)
+            and re.search(r"비판|질타|지적", title)
+            and not re.search(r"의혹|비리|불법|부패|특혜|논란", title)):
+        return False
+    # Avoid treating a clean-government proposal as misconduct by the actor.
+    if re.search(r"부패\s*(?:척결|방지|근절)|비리\s*(?:근절|방지)", title):
+        return False
+    return True
+
+
 def political_ok(title: str, *, block_negative: bool) -> bool:
     if excluded_ticker_topic(title):
         return False
@@ -595,13 +629,13 @@ def political_ok(title: str, *, block_negative: bool) -> bool:
     if (GOVERNMENT_PERSONNEL_ACTOR_RE.search(title)
             and UNCONFIRMED_APPOINTMENT_RE.search(title)):
         return False
+    # Apply the opt-in editorial filter even if a government-personnel pattern
+    # matched: e.g. an allegation about a governing-party official is not an
+    # official appointment. Verified high-profile discipline stays eligible.
+    if block_negative and unfavorable_democrat_report(title):
+        return False
     if confirmed_personnel_news(title):
         return True
-    # Formally adopted high-profile party disciplinary rulings must never be
-    # suppressed based on sentiment, even under legacy block_negative=True.
-    if (block_negative and DEM_ACTORS.search(title) and NEGATIVE_TERMS.search(title)
-            and not confirmed_major_party_discipline(title)):
-        return False
     return True
 
 
@@ -641,8 +675,9 @@ def _polish_factual_actor_clause(title: str) -> str | None:
     result = re.fullmatch(
         r"(?P<topic>.{2,80}?)\s+"
         r"(?P<verb>심사\s*착수|수사\s*착수|심의\s*착수|"
-        r"발표|공개|의결|가결|부결|통과|채택|확정|"
-        r"결정|합의|시행|착수|개시|출범)", event
+        r"대책\s*발표|공식\s*발표|발표|공개|의결|가결|부결|통과|"
+        r"채택|확정|결정|합의|타결|결렬|시행|착수|개시|출범|"
+        r"공포|선포|승인|재가|발의|제출|지시|임명|지명|수용|거부)", event
     )
     if not result:
         return None
@@ -667,8 +702,11 @@ def _polish_factual_actor_clause(title: str) -> str | None:
             caption = f"{short_actor}, {topic} 수사 개시"
         else:
             caption = f"{short_actor}, {topic} {action}"
-    elif verb in ("발표", "공개"):
+    elif verb in ("발표", "공개", "대책 발표", "공식 발표"):
         # Compact newsroom label, not a grammatical subordinate clause.
+        caption = f"{topic}…{short_actor} {verb}"
+    elif verb in ("공포", "선포", "승인", "재가", "발의", "제출",
+                  "지시", "임명", "지명", "수용", "거부"):
         caption = f"{topic}…{short_actor} {verb}"
     else:
         caption = f"{short_actor}, {topic} {verb}"
@@ -702,9 +740,20 @@ def _polish_presidential_quote(quote_text: str) -> str | None:
         ("추진하겠다", "추진 의사 밝혀"),
         ("확대하겠다", "확대 방침 밝혀"),
         ("검토하겠다", "검토 방침 밝혀"),
+        ("시행하겠다", "시행 방침 밝혀"),
+        ("지원하겠다", "지원 의지 밝혀"),
+        ("강화하겠다", "강화 방침 밝혀"),
+        ("개선하겠다", "개선 의지 밝혀"),
+        ("추진한다", "추진 방침 밝혀"),
+        ("확대한다", "확대 방침 밝혀"),
+        ("필요할 것", "필요성 언급"),
+        ("바꿔야 한다", "변화 필요성 강조"),
     ):
         if first.endswith(ending):
             topic = first[:-len(ending)].strip(" ,，:：")
+            if ending in ("강화하겠다", "개선하겠다", "확대하겠다",
+                          "시행하겠다") and topic.endswith(("을", "를")):
+                topic = topic[:-1]
             if len(topic) >= 5:
                 return f"이 대통령, {topic} {replacement}"[:72]
     # Appending "...라고 밝혀" to a quote is not a rewrite.
@@ -961,6 +1010,9 @@ def rewrite_headline(original: str) -> str | None:
             and not party_commentary(title)
             and not UNCONFIRMED_EVENT_RE.search(title)):
         unquoted = re.sub(r"[‘’“”「」『』]", "", title)
+        broadcast_rewrite = _polish_factual_actor_clause(unquoted)
+        if broadcast_rewrite:
+            return broadcast_rewrite
         fact = re.fullmatch(
             r"(?P<actor>국회|정부|대통령실|청와대|국무회의|이재명 대통령|"
             r"이 대통령|특검|검찰|대법원|헌법재판소|헌재|교육부|"
@@ -1124,7 +1176,11 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
                 or re.search(r"미사일|탄도탄|탄도미사일|발사체|ICBM|SLBM", title, re.I)
                 or not priority):
             counters["priority_rejected"] += 1
-            note_rejection(item, title, "주요 속보 선정 기준 미충족")
+            editorial_excluded = (bool(settings["exclude_unfavorable_dem_news"])
+                                  and unfavorable_democrat_report(title))
+            note_rejection(item, title, (
+                "민주당 관련 부정적 보도 편집 제외" if editorial_excluded
+                else "주요 속보 선정 기준 미충족"))
             continue
         counters["politics"] += 1
         published = parse_date(item.findtext("pubDate") or item.findtext("published") or
