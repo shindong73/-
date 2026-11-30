@@ -486,6 +486,80 @@ class CollectorTests(unittest.TestCase):
         self.assertTrue(result[0]["is_breaking"])
         self.assertEqual(result[0]["title"],"최교진 교육부 장관 사퇴 의사 밝혀")
 
+    def test_cross_source_event_republication_three_days_later_is_not_new(self):
+        # Previously the encrypted story history expired after 24 hours.
+        # It must cover three days, even if the republished RSS URL is new.
+        first_at = datetime(2026, 11, 27, 8, 30, tzinfo=timezone.utc)
+        later = datetime(2026, 11, 30, 9, 55, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cfg, store, out = (root/"config.json", root/"seen.json",
+                               root/"payload.json")
+            cfg.write_text('{"max_news_per_run":3}', encoding='utf8')
+            store.write_text('{"initialized":true,"seen":{}}', encoding='utf8')
+            original = {
+                "id":"KBS-initial-event", "kind":"politics",
+                "title":"국회서 주요 법안 통과",
+                "source_title":"[속보] 국회, 주요 법안 통과",
+                "source":"KBS", "published_at":collector.iso(first_at),
+                "link":"https://news.google.com/rss/articles/first",
+                "is_test":False, "caption_ready":True,
+                "priority":90
+            }
+            republished = {
+                **original, "id":"연합뉴스-new-link",
+                "source":"연합뉴스",
+                "published_at":collector.iso(later),
+                "link":"https://news.google.com/rss/articles/second"
+            }
+            with patch.object(collector,"CONFIG_PATH",cfg), \
+                 patch.object(collector,"STORE_PATH",store), \
+                 patch.object(collector,"OUT_PATH",out):
+                with patch.object(collector,"now_utc",return_value=first_at), \
+                     patch.object(collector,"fetch_rss",
+                                  return_value=[original]):
+                    first = collector.run("live")
+                self.assertEqual(len(first["items"]),1)
+                self.assertEqual(len(first["history"]),1)
+                with patch.object(collector,"now_utc",return_value=later), \
+                     patch.object(collector,"fetch_rss",
+                                  return_value=[republished]):
+                    second = collector.run("live")
+                self.assertEqual(len(second["items"]),0)
+                self.assertEqual(second["selection_diagnostics"]["newly_selected"],0)
+                self.assertEqual(len(second["history"]),1)
+                self.assertEqual(len(second["delivery_log"]),1)
+
+    def test_previous_older_decision_leaves_active_queue_at_next_scan(self):
+        checked = datetime(2026, 11, 30, 9, 55, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            config=root/"config.json"
+            state=root/"seen.json"
+            payload=root/"payload.json"
+            config.write_text('{"max_news_per_run":3}',encoding="utf8")
+            state.write_text('{"initialized":true,"seen":{}}',encoding="utf8")
+            previous = {
+                "id":"KBS-stale-ruling", "kind":"politics",
+                "title":"최민희 당원권 2년 정지 징계 처분",
+                "source_title":"최민희 당원권 2년 정지 중징계 의결",
+                "source":"KBS",
+                "published_at":collector.iso(checked - collector.timedelta(minutes=20)),
+                "detected_at":collector.iso(checked - collector.timedelta(minutes=5)),
+                "link":"https://news.google.com/rss/articles/stale-decision",
+                "is_test":False,"caption_ready":True,"priority":92
+            }
+            payload.write_text(json.dumps({"items":[previous],"history":[],
+                                          "delivery_log":[]}),encoding="utf8")
+            with patch.object(collector,"CONFIG_PATH",config), \
+                 patch.object(collector,"STORE_PATH",state), \
+                 patch.object(collector,"OUT_PATH",payload), \
+                 patch.object(collector,"now_utc",return_value=checked), \
+                 patch.object(collector,"fetch_rss",return_value=[]):
+                updated=collector.run("live")
+            self.assertEqual(updated["items"],[],
+                "a previously queued stale outcome must be removed, not replayed")
+
     def test_major_breaking_not_rate_limited_and_overflow_is_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
