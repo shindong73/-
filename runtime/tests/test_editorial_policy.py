@@ -31,7 +31,7 @@ class EditorialPolicyTests(unittest.TestCase):
         protected = (
             "민주당 윤리심판원, 최민희 최고위원 중징계 의결",
             "이 대통령, 이용철 법무장관 임명안 재가",
-            "이 대통령, 국민의힘 책임론 강하게 비판",
+            "이 대통령, 야당 행태 강하게 비판",
             "대통령실, 부패 척결 방안 공식 발표",
         )
         for title in protected:
@@ -39,7 +39,7 @@ class EditorialPolicyTests(unittest.TestCase):
                 self.assertFalse(collector.unfavorable_democrat_report(title))
                 self.assertTrue(collector.political_ok(title, block_negative=True))
         self.assertTrue(collector.political_ok(
-            "여당 지도부 당내 논란에 비판 확산", block_negative=False))
+            "민주당 인사 불법 벌금", block_negative=False))
 
     def test_additional_confirmed_news_actions_use_broadcast_paraphrases(self):
         cases = (
