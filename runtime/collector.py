@@ -485,6 +485,45 @@ def confirmed_major_party_discipline(title: str) -> bool:
                 and OFFICIAL_DISCIPLINE_RESULT_RE.search(title))
 
 
+# An RSS publication timestamp is not the date a public decision occurred.
+# Older decisions republished in a new article must NOT appear as breaking
+# news. Keep confirmed initial event times here, using UTC, and only treat a
+# genuine later *new ruling* (not a reaction or restatement) as a new event.
+KNOWN_DISCIPLINE_EVENT_TIMES = {
+    "최민희": datetime(2026, 11, 27, 8, 20, tzinfo=UTC),
+}
+DISCIPLINE_NEW_RULING_RE = re.compile(
+    r"재심.{0,25}(?:인용|기각|감경|취소|의결|결정|확정)|"
+    r"(?:징계|처분|당원권(?:\s*정지)?).{0,12}(?:취소|감경|철회|확정)"
+)
+
+
+def discipline_decision_signature(title: str) -> str | None:
+    """Same original national-party decision despite reworded headlines."""
+    if not re.search(r"중징계|당원(?:권|자격)\s*(?:정지\s*)?\d+\s*년", title):
+        return None
+    if DISCIPLINE_NEW_RULING_RE.search(title):
+        return None
+    # Start with a known named person. Unknown people can be added only
+    # after independently confirming the original public decision.
+    for person in KNOWN_DISCIPLINE_EVENT_TIMES:
+        if person in title:
+            return "party-discipline-original:" + person
+    return None
+
+
+def repeated_old_decision(title: str, current: datetime) -> bool:
+    """Reject a days-old *decision*, even if a new RSS item says 'published now'."""
+    signature = discipline_decision_signature(title)
+    if not signature:
+        return False
+    person = signature.rsplit(":", 1)[1]
+    first_decision = KNOWN_DISCIPLINE_EVENT_TIMES[person]
+    # Initial reports have a reasonable 90-minute breaking-news window.
+    # Beyond that, a republication is not breaking news.
+    return current > first_decision + timedelta(minutes=90)
+
+
 PRESIDENT_HEADLINE_RE = re.compile(
     r"^(?:\s*(?:\[\s*속보\s*\]|【\s*속보\s*】|속보[:：])\s*)?"
     r"(?:이재명|이|李|李)\s*대통령(?:\s*[,，:：]|\s+)"
@@ -1059,6 +1098,9 @@ def normalized_story(title: str) -> str:
 
 def same_story(a: str, b: str) -> bool:
     """Conservative same-event test across different broadcaster headlines."""
+    first_decision = discipline_decision_signature(a)
+    if first_decision and first_decision == discipline_decision_signature(b):
+        return True
     # Contradictory event outcomes must not be silently treated as duplicates.
     contradictory = (("발령", "해제"), ("추진", "철회"), ("추진", "중단"), ("가결", "부결"),
                      ("통과", "부결"), ("승인", "거부"), ("확정", "검토"),
@@ -1161,6 +1203,11 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
         counters["raw"] += 1
         title = clean_title(item.findtext("title") or item.findtext("{*}title") or "")
         warning_title = confirmed_warning_caption(title)
+        # A fresh RSS timestamp cannot reset an already-known decision clock.
+        if repeated_old_decision(title, current):
+            counters["stale"] += 1
+            note_rejection(item, title, "이미 발표된 과거 징계 의결")
+            continue
         # Excluded topics do not belong in any automatic ticker category.
         if excluded_ticker_topic(title):
             counters["excluded"] += 1
@@ -1333,7 +1380,7 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
         entry for entry in old_history
         if isinstance(entry, dict) and isinstance(entry.get("title"), str)
         and (date := parse_date(entry.get("published_at")))
-        and current - timedelta(hours=24) <= date <= current + timedelta(minutes=5)
+        and current - timedelta(days=7) <= date <= current + timedelta(minutes=5)
     ][-300:]
     recent: list[dict] = []
     for old in prev.get("items", []):
@@ -1350,7 +1397,9 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
         # lower-third. A concise approved headline can omit the actor, causing
         # the previously approved alert to disappear on the next refresh.
         original_title = old.get("source_title") or old.get("title", "")
-        if excluded_ticker_topic(original_title) or excluded_ticker_topic(old.get("title", "")):
+        if (excluded_ticker_topic(original_title)
+                or excluded_ticker_topic(old.get("title", ""))
+                or repeated_old_decision(original_title, current)):
             continue
         if old.get("kind") == "warning":
             if confirmed_warning_caption(original_title) != old.get("title"):
@@ -1449,8 +1498,14 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
         for item in candidate:
             if item["id"] in seen:
                 continue
-            # Same event across broadcasters and across successive checks:
-            # consider history within 24h, but do not deduplicate manual tests.
+            original_title = item.get("source_title") or item["title"]
+            if (item["kind"] == "politics"
+                    and repeated_old_decision(original_title, current)):
+                seen[item["id"]] = iso(current)
+                continue
+            # Same event across broadcasters and successive checks:
+            # retain up to seven days of decision history, so a new article
+            # cannot re-introduce a previously announced headline.
             duplicate = item["kind"] in ("politics", "warning") and any(
                 same_story(item["title"], entry["title"])
                 and (item["kind"] != "warning" or (
