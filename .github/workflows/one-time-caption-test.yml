@@ -1,0 +1,16 @@
+name: One-time labeled caption test
+on:
+  push:
+    branches: [test-caption-20261201]
+    paths: ['.github/workflows/one-time-caption-test.yml']
+permissions:
+  actions: write
+jobs:
+  send-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch existing manual caption workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run refresh.yml --repo shindong73/- --ref main -f task=manual -f 'caption_text=[테스트] 가상 뉴스입니다…정부 정책 발표 자막 송출 점검'
