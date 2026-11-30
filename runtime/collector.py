@@ -1159,7 +1159,11 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
                 or re.search(r"미사일|탄도탄|탄도미사일|발사체|ICBM|SLBM", title, re.I)
                 or not priority):
             counters["priority_rejected"] += 1
-            note_rejection(item, title, "주요 속보 선정 기준 미충족")
+            editorial_excluded = (bool(settings["exclude_unfavorable_dem_news"])
+                                  and unfavorable_democrat_report(title))
+            note_rejection(item, title, (
+                "민주당 관련 부정적 보도 편집 제외" if editorial_excluded
+                else "주요 속보 선정 기준 미충족"))
             continue
         counters["politics"] += 1
         published = parse_date(item.findtext("pubDate") or item.findtext("published") or
