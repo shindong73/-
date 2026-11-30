@@ -478,6 +478,79 @@ class EditorialPolicyTests(unittest.TestCase):
             with self.subTest(blocked=blocked):
                 self.assertEqual(collector.headline_priority(blocked), 0)
 
+    def test_november_27_discipline_ruling_must_not_be_november_30_breaking(self):
+        first = "최민희 중징계 처분, 당 윤리심판원 의결"
+        republication = "[속보] 최민희 당원권 2년 정지 징계 처분"
+        decision_at = datetime(2026, 11, 27, 8, 20, tzinfo=timezone.utc)
+        now = datetime(2026, 11, 30, 9, 55, tzinfo=timezone.utc)
+        self.assertEqual(
+            collector.discipline_decision_signature(first),
+            collector.discipline_decision_signature(republication)
+        )
+        self.assertTrue(collector.same_story(first, republication))
+        self.assertFalse(collector.repeated_old_decision(
+            republication, decision_at + collector.timedelta(minutes=40)))
+        self.assertTrue(collector.repeated_old_decision(republication, now))
+        self.assertFalse(collector.repeated_old_decision(
+            "국회서 예산안 가결", now))
+        self.assertFalse(collector.repeated_old_decision(
+            "최민희, 당원권 정지 징계 재심 인용·처분 취소", now))
+
+    def test_fresh_rss_pubdate_does_not_reset_original_discipline_event_time(self):
+        # The RSS item is new; the decision was nevertheless announced on
+        # Nov 27. It must be rejected on Nov 30 by KBS/MBC/JTBC/Yonhap.
+        now = datetime(2026, 11, 30, 9, 55, tzinfo=timezone.utc)
+        variants = (
+            "[속보] 최민희 당원권 2년 정지 징계 처분",
+            "민주당, 최민희 최고위원 중징계 의결",
+            "與, 최민희 '당원권 2년 정지' 중징계",
+        )
+        from xml.sax.saxutils import escape
+        for source in ("KBS", "MBC", "JTBC", "연합뉴스"):
+            for title in variants:
+                with self.subTest(source=source, title=title):
+                    if source == "JTBC":
+                        url = "https://news.jtbc.co.kr/article/NBstale"
+                        feed = collector.NEWS_FEEDS["JTBC"]
+                    else:
+                        url = "https://news.google.com/rss/articles/stale-ethics"
+                        feed = collector.NEWS_FEEDS[source]
+                    raw = (
+                        "<rss><channel><item><title>" + escape(title) + "</title>"
+                        "<pubDate>Mon, 30 Nov 2026 09:54:00 GMT</pubDate>"
+                        "<link>" + url + "</link>"
+                        + ("" if source == "JTBC" else
+                           "<source>" + source + " 뉴스</source>")
+                        + "</item></channel></rss>"
+                    )
+                    with patch.object(collector, "get_url",
+                                      return_value=raw.encode("utf-8")):
+                        result = collector.fetch_rss(
+                            source, feed, now,
+                            {"headline_max_age_minutes": 90,
+                             "exclude_unfavorable_dem_news": True})
+                    self.assertEqual(result, [])
+                    self.assertEqual(len(result.rejections), 1)
+                    self.assertEqual(result.rejections[0]["reason"],
+                                     "이미 발표된 과거 징계 의결")
+
+    def test_on_november_27_initial_discipline_was_still_eligible(self):
+        now = datetime(2026, 11, 27, 8, 42, tzinfo=timezone.utc)
+        original = "[속보] 민주당 윤리심판원, 최민희 최고위원 중징계 의결"
+        rss = (
+            "<rss><channel><item><title>" + original + "</title>"
+            "<pubDate>Fri, 27 Nov 2026 08:20:00 GMT</pubDate>"
+            "<link>https://news.google.com/rss/articles/first-ethics</link>"
+            "<source>연합뉴스</source></item></channel></rss>"
+        )
+        with patch.object(collector, "get_url", return_value=rss.encode("utf-8")):
+            eligible = collector.fetch_rss(
+                "연합뉴스", collector.NEWS_FEEDS["연합뉴스"], now,
+                {"headline_max_age_minutes":90,
+                 "exclude_unfavorable_dem_news":True})
+        self.assertEqual(len(eligible), 1)
+        self.assertEqual(eligible[0]["priority"], 92)
+
     def test_formal_high_profile_party_discipline_is_not_a_negative_news_ban(self):
         observed = {
             '[속보] 민주 윤리심판원 "최민희, 당 품위 훼손‥중징계 의결"':
