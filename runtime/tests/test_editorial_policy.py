@@ -1,5 +1,7 @@
 """Policy regressions for OBS editorial exclusions and safe paraphrasing."""
+import json
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -618,6 +620,72 @@ class EditorialPolicyTests(unittest.TestCase):
         self.assertEqual(results[0]["priority"], 92)
         self.assertEqual(results[0]["title"], "최민희 중징계 처분, 당 윤리심판원 의결")
         self.assertNotEqual(results[0]["title"], results[0]["source_title"])
+
+    def test_court_memo_verdict_explainer_is_not_new_breaking_news(self):
+        from xml.sax.saxutils import escape
+        title = "헌재 무력화 시도, 12월 4일 당정대 메모가 결정적 증거"
+        self.assertTrue(collector.secondary_court_explainer(title))
+        self.assertFalse(collector.important_politics_news(title))
+        self.assertFalse(collector.political_ok(title, block_negative=False))
+        self.assertEqual(collector.headline_priority(
+            title, block_negative=False), 0)
+        # Adding a broadcaster '[속보]' tag must not promote analysis
+        # of an already announced verdict to new court action.
+        self.assertEqual(collector.headline_priority(
+            "[속보] " + title, block_negative=False), 0)
+        # MBC 2026-11-30 19:51 KST = 10:51 UTC; use a fresh RSS sample.
+        rss = (
+            "<rss><channel><item><title>" + escape(title) + "</title>"
+            "<pubDate>Mon, 30 Nov 2026 10:51:00 GMT</pubDate>"
+            "<link>https://news.google.com/rss/articles/court-memo-analysis</link>"
+            "<source>MBC 뉴스</source></item></channel></rss>"
+        )
+        current = datetime(2026, 11, 30, 11, 0, tzinfo=timezone.utc)
+        with patch.object(collector, "get_url", return_value=rss.encode("utf-8")):
+            collected = collector.fetch_rss(
+                "MBC", collector.NEWS_FEEDS["MBC"], current,
+                {"headline_max_age_minutes":90,"exclude_unfavorable_dem_news":True})
+        self.assertEqual(collected, [])
+        self.assertEqual(len(collected.rejections),1)
+        self.assertEqual(collected.rejections[0]["reason"],
+                         "판결 해설·후속 보도, 새 속보 아님")
+
+    def test_actual_new_court_ruling_is_not_banned_as_explainer(self):
+        titles = (
+            "법원, 한덕수 전 총리 헌법재판관 미임명 징역 3년 선고",
+            "헌재, 주요 탄핵심판 최종 선고",
+            "재판부, 헌재 무력화 시도 인정해 징역 3년 선고",
+            "특검, 관련 사건 새로운 증거 최초 공개",
+            "대법원, 새 증거 최초 공개…핵심 증거와 결론",
+        )
+        for title in titles:
+            with self.subTest(title=title):
+                self.assertFalse(collector.secondary_court_explainer(title))
+
+    def test_already_queued_court_analysis_is_removed_at_next_refresh(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            title="헌재 무력화 시도, 12월 4일 당정대 메모가 결정적 증거"
+            current=datetime(2026,11,30,11,30,tzinfo=timezone.utc)
+            old={
+                "id":"MBC-memo-interpretation","kind":"politics",
+                "title":"당정대 메모, 헌재 무력화 시도 판단 핵심 근거",
+                "source_title":title,"source":"MBC",
+                "published_at":collector.iso(current-collector.timedelta(minutes=25)),
+                "detected_at":collector.iso(current-collector.timedelta(minutes=10)),
+                "is_test":False,"caption_ready":True,
+                "priority":90,"link":"https://news.google.com/rss/articles/memo-old"
+            }
+            (root/"payload.json").write_text(json.dumps({"items":[old]}),
+                                               encoding="utf-8")
+            with patch.object(collector,"CONFIG_PATH",root/"config.json"),\
+                 patch.object(collector,"STORE_PATH",root/"seen.json"),\
+                 patch.object(collector,"OUT_PATH",root/"payload.json"),\
+                 patch.object(collector,"now_utc",return_value=current),\
+                 patch.object(collector,"fetch_rss",return_value=[]):
+                result=collector.run("live")
+            self.assertEqual(result["items"], [],
+                             "old explainer must not survive in the OBS queue")
 
     def test_confirmed_appeal_is_eligible_and_reworded(self):
         title = "특검, 추경호 '12·3 계엄 표결 방해' 1심 무죄에 항소"

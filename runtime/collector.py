@@ -411,7 +411,8 @@ def confirmed_warning_caption(title: str) -> str | None:
 
 def important_politics_news(title: str) -> bool:
     # Routine visits, remarks and party reactions are not a breaking headline.
-    if excluded_ticker_topic(title) or party_commentary(title):
+    if (excluded_ticker_topic(title) or party_commentary(title)
+            or secondary_court_explainer(title)):
         return False
     return bool(confirmed_personnel_news(title)
                 or BREAKING_RE.search(title)
@@ -450,6 +451,37 @@ SUBSTANTIVE_NEWS_ACTION_RE = re.compile(
     r"제도\s*개선|지원\s*확대|지원\s*개시|협상\s*타결|협상\s*결렬|"
     r"사업\s*착수|시범\s*사업\s*시작|정책\s*추진|본격\s*추진"
 )
+
+
+# Reports analyzing the reasons for an existing court judgment are follow-up
+# journalism, not another new judgment. A verified fresh evidence disclosure,
+# separate judicial ruling or sentencing remains eligible elsewhere.
+COURT_EXPLAINER_PATTERN = re.compile(
+    r"결정적\s*증거|핵심\s*(?:증거|근거)|"
+    r"판결(?:의)?\s*(?:이유|배경|의미|해설)|"
+    r"판결문\s*(?:분석|보니|들여다보니)|"
+    r"재판부가\s*(?:본|꼽은)\s*(?:핵심|결정적)"
+)
+COURT_EXPLAINER_CONTEXT = re.compile(
+    r"헌법재판소|헌재|헌법재판관|법원|재판부|판결|"
+    r"한덕수|당정대|12[·.]\s*3\s*계엄|내란|탄핵"
+)
+FRESH_COURT_EVENT = re.compile(
+    r"(?:오늘|방금)\s*[^,…‥]{0,28}(?:선고|판결|구속|기소)|"
+    r"(?:징역|금고)\s*\d+\s*년.{0,12}선고|"
+    r"(?:1심|2심|대법원)\s*(?:판결|선고|확정)|"
+    r"새(?:로운)?\s*(?:증거|자료).{0,16}(?:발견|확보|공개)|"
+    r"(?:증거|자료).{0,16}(?:처음|최초)\s*공개"
+)
+
+
+def secondary_court_explainer(title: str) -> bool:
+    """A court-verdict interpretation is not a second breaking event."""
+    return bool(
+        COURT_EXPLAINER_CONTEXT.search(title)
+        and COURT_EXPLAINER_PATTERN.search(title)
+        and not FRESH_COURT_EVENT.search(title)
+    )
 
 
 # A formal national-party ethics decision about a nationally significant
@@ -582,6 +614,11 @@ def headline_priority(title: str, *, block_negative: bool = True) -> int:
     """
     if not political_ok(title, block_negative=block_negative):
         return 0
+    # MBC evening follow-up, e.g. "헌재 무력화 시도, 12월 4일
+    # 당정대 메모가 결정적 증거", discusses why an existing verdict
+    # was reached. Do not let any court keyword override this safeguard.
+    if secondary_court_explainer(title):
+        return 0
     if RECAPPED_EVENT_RE.search(title) or party_commentary(title):
         return 0
     if UNCONFIRMED_EVENT_RE.search(title) and not confirmed_president_headline(title):
@@ -652,7 +689,7 @@ def unfavorable_democrat_report(title: str) -> bool:
 
 
 def political_ok(title: str, *, block_negative: bool) -> bool:
-    if excluded_ticker_topic(title):
+    if excluded_ticker_topic(title) or secondary_court_explainer(title):
         return False
     # A missile report is not a domestic civil-defense warning. The separate
     # verified warning branch is the only way to show an issued 경계경보.
@@ -1225,9 +1262,12 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
             counters["priority_rejected"] += 1
             editorial_excluded = (bool(settings["exclude_unfavorable_dem_news"])
                                   and unfavorable_democrat_report(title))
-            note_rejection(item, title, (
-                "민주당 관련 부정적 보도 편집 제외" if editorial_excluded
-                else "주요 속보 선정 기준 미충족"))
+            reason = ("판결 해설·후속 보도, 새 속보 아님"
+                      if secondary_court_explainer(title)
+                      else ("민주당 관련 부정적 보도 편집 제외"
+                            if editorial_excluded
+                            else "주요 속보 선정 기준 미충족"))
+            note_rejection(item, title, reason)
             continue
         counters["politics"] += 1
         published = parse_date(item.findtext("pubDate") or item.findtext("published") or
