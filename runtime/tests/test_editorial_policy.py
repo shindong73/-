@@ -76,13 +76,16 @@ class EditorialPolicyTests(unittest.TestCase):
 
     def test_optional_negative_filter_in_verified_rss_rejection_audit(self):
         from xml.sax.saxutils import escape
-        at = datetime(2026, 11, 30, 0, 2, tzinfo=timezone.utc)
+        # This verifies that the *original* ruling was eligible while the
+        # negative-allegation editorial filter still worked. Repackaging
+        # the Nov 27 decision on Nov 30 must be rejected, not approved.
+        at = datetime(2026, 11, 27, 8, 42, tzinfo=timezone.utc)
         included = "[속보] 민주당 윤리심판원, 최민희 최고위원 중징계 의결"
         excluded = "[속보] 민주당 공천 특혜 의혹 수사 착수"
         body = "<rss><channel>"
         for index, title in enumerate((included, excluded)):
             body += ("<item><title>" + escape(title) + "</title>"
-                     "<pubDate>Sun, 29 Nov 2026 23:59:00 GMT</pubDate>"
+                     "<pubDate>Fri, 27 Nov 2026 08:39:00 GMT</pubDate>"
                      "<link>https://news.google.com/rss/articles/editorial-" +
                      str(index) + "</link><source>연합뉴스</source></item>")
         body += "</channel></rss>"
