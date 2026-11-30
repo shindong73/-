@@ -417,7 +417,7 @@ class EditorialPolicyTests(unittest.TestCase):
         self.assertGreater(collector.headline_priority(title), 0)
         self.assertEqual(
             collector.rewrite_headline(title),
-            "국회가 청년지원법 본회의 통과"
+            "국회서 청년지원법 본회의 통과"
         )
 
         # An official announcement remains eligible even at a press briefing.
