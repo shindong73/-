@@ -1,0 +1,45 @@
+import os
+import sys
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
+import json
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from ai_news import review_candidates, LIMIT_MICRO_USD
+
+class TestAIReview(unittest.TestCase):
+    def setUp(self):
+        self.now=datetime(2026,12,1,tzinfo=timezone.utc)
+        self.article={"id":"a","kind":"politics","title":"원래 제목","source_title":"정부가 새로운 국가 정책을 발표",
+                      "published_at":self.now.isoformat(),"source":"KBS"}
+    def reply(self,payload,key):
+        return {"status":"completed","usage":{"input_tokens":500,"output_tokens":50},
+                "output":[{"type":"message","content":[{"type":"output_text","text":json.dumps(
+                    {"decisions":[{"id":"a","selected":True,"caption":"정부, 새 국가 정책 공개",
+                     "priority":90,"reason":"새 정책 발표"}]})}]}]}
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_accept_and_cost(self):
+        state={}
+        result, rejects, status=review_candidates([self.article],[],{},state,self.now,self.reply)
+        self.assertEqual(status,"ok")
+        self.assertEqual(result[0]["review_engine"],"openai-v1")
+        self.assertEqual(rejects,[])
+        self.assertGreater(state["ai_budget_v1"]["reserved_micro_usd"],0)
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_no_duplicate_call(self):
+        result,_,status=review_candidates([self.article],[],{"a":"seen"},{},self.now,
+                                         lambda *_:self.fail("called model"))
+        self.assertEqual(status,"idle")
+        self.assertEqual(result,[])
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_budget_and_failure(self):
+        state={"ai_budget_v1":{"month":"2026-12","reserved_micro_usd":LIMIT_MICRO_USD}}
+        self.assertEqual(review_candidates([self.article],[],{},state,self.now,
+                         lambda *_:self.fail("called model"))[2],"monthly_budget_reached")
+        state={}
+        def fail(*args): raise OSError("network")
+        seen={}
+        self.assertEqual(review_candidates([self.article],[],seen,state,self.now,fail)[2],"request_failed")
+        self.assertEqual(seen,{})
+        self.assertEqual(review_candidates([self.article],[],seen,state,self.now,fail)[2],"backoff")

@@ -5,7 +5,33 @@
  */
 const API_URL = "https://api.github.com/repos/shindong73/-/actions/workflows/refresh.yml/dispatches";
 
-async function requestCollection(env, fetcher = fetch) {
+let tokenCache = null;
+async function isBroadcastLive(env, fetcher = fetch) {
+  const clientId = String(env.YOUTUBE_CLIENT_ID || "").trim();
+  const clientSecret = String(env.YOUTUBE_CLIENT_SECRET || "").trim();
+  const refreshToken = String(env.YOUTUBE_REFRESH_TOKEN || "").trim();
+  if (!clientId || !clientSecret || !refreshToken)
+    throw new Error("YouTube OAuth secrets missing");
+  if (!tokenCache || tokenCache.expiresAt < Date.now()+60000) {
+    const r = await fetcher("https://oauth2.googleapis.com/token", {
+      method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"},
+      body:new URLSearchParams({client_id:clientId,client_secret:clientSecret,
+        refresh_token:refreshToken,grant_type:"refresh_token"})
+    });
+    if (!r.ok) throw new Error("YouTube OAuth HTTP " + r.status);
+    const body=await r.json();
+    if (!body.access_token) throw new Error("YouTube OAuth response missing token");
+    tokenCache={access:body.access_token,expiresAt:Date.now()+Number(body.expires_in||3600)*1000};
+  }
+  const r=await fetcher("https://www.googleapis.com/youtube/v3/liveBroadcasts?part=status&broadcastStatus=active&broadcastType=all&maxResults=50",
+    {headers:{Authorization:"Bearer "+tokenCache.access}});
+  if (!r.ok) { if(r.status===401) tokenCache=null;
+    throw new Error("YouTube live status HTTP "+r.status); }
+  const data=await r.json();
+  if (!Array.isArray(data.items)) throw new Error("Invalid YouTube response");
+  return data.items.some(item=>item.status?.lifeCycleStatus==="live");
+}
+async function requestCollection(env, fetcher = fetch, task = "live") {
   const token = String(env.GITHUB_DISPATCH_TOKEN || "").trim();
   if (!token) throw new Error("GITHUB_DISPATCH_TOKEN secret is missing");
   const response = await fetcher(API_URL, {
@@ -17,7 +43,7 @@ async function requestCollection(env, fetcher = fetch) {
       "X-GitHub-Api-Version": "2026-03-10",
       "User-Agent": "korean-obs-news-cron"
     },
-    body: JSON.stringify({ref:"main", inputs:{task:"live"}})
+    body: JSON.stringify({ref:"main", inputs:{task}})
   });
   if (!response.ok) {
     // Never print a secret, request headers, or error response body.
@@ -26,7 +52,7 @@ async function requestCollection(env, fetcher = fetch) {
   console.log("Dispatched GitHub news collection: HTTP " + response.status);
 }
 
-export { requestCollection };
+export { requestCollection, isBroadcastLive };
 
 
 /**
@@ -110,7 +136,10 @@ export default {
   async scheduled(controller, env, ctx) {
     // Logs show whether Cloudflare invoked the cron even if the GitHub API fails.
     console.log("OBS minute cron fired:", controller?.cron || "manual");
-    ctx.waitUntil(requestCollection(env).catch(err => {
+    ctx.waitUntil((async()=>{
+      if (!await isBroadcastLive(env)) { console.log("YouTube offline; skip collection"); return; }
+      await requestCollection(env, fetch, "ai_live");
+    })().catch(err => {
       // Only disclose a sanitized status or local error; never log auth data.
       console.error("OBS GitHub dispatch error:", err instanceof Error ? err.message : "unknown");
       throw err;
@@ -123,7 +152,8 @@ export default {
       // Read-only diagnostics; this endpoint never triggers GitHub Actions.
       return new Response(JSON.stringify({
         service:"OBS News Cron Trigger",
-        version:"2026-11-23-diagnostics-v1",
+        version:"2026-12-01-live-aware-v1",
+        youtube_oauth_configured:!!(env?.YOUTUBE_CLIENT_ID && env?.YOUTUBE_CLIENT_SECRET && env?.YOUTUBE_REFRESH_TOKEN),
         worker_deployed:true,
         github_token_configured:!!String(env?.GITHUB_DISPATCH_TOKEN || "").trim(),
         cron_status:"Check Cloudflare Triggers / Observability",

@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const SCRIPT_VERSION = 'adaptive-captions-20261128b';
+  const SCRIPT_VERSION = 'ai-live-news-20261201a';
   const DISPLAY_MS = 40000;
   // Smart start-to-start gap. High-impact national decisions should not
   // become stale during a fixed 12-minute wait. Never overlap 40s captions.
@@ -278,6 +278,16 @@
     if (String(item.source || '').trim().toUpperCase() === 'USGS'
         || String(item.id || '').toLowerCase().startsWith('usgs-')) return false;
     const sourceTitle = typeof item.source_title === 'string' ? item.source_title : '';
+    // AI editorial decisions are made server-side. Validate only provenance,
+    // caption format and the versioned approval marker, not political words.
+    if (item.review_engine === 'openai-v1') {
+      return item.kind === 'politics' && item.caption_ready === true
+        && ['KBS','MBC','JTBC','연합뉴스'].includes(item.source)
+        && [80,90,95].includes(item.priority)
+        && !!sourceTitle && item.title.length >= 8 && item.title.length <= 90
+        && normalizedPublisherTitle(sourceTitle) !== normalizedPublisherTitle(item.title)
+        && !/[\x00-\x1f\x7f]/.test(item.title);
+    }
     if (excludedHeadline(item.title) || excludedHeadline(sourceTitle)) return false;
     // GitHub Actions-authenticated operator captions are original user text,
     // not headlines copied from a publisher. They need no source_title rewrite.

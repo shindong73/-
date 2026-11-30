@@ -4,23 +4,22 @@ on:
     branches: [main]
     paths:
       - 'runtime/collector.py'
+      - 'runtime/ai_news.py'
       - 'runtime/config.json'
       - 'runtime/web/**'
       - 'cloudflare/**'
       - 'runtime/scripts/**'
       - 'runtime/tests/**'
       - '.github/workflows/refresh.yml'
-  schedule:
-    - cron: '2-59/5 * * * *'
   workflow_call:
   workflow_dispatch:
     inputs:
       task:
         description: 'Select operation'
         required: true
-        default: 'live'
+        default: 'manual'
         type: choice
-        options: [live, manual, sample_a, sample_b]
+        options: [live, ai_live, manual, sample_a, sample_b]
       caption_text:
         description: '수동 속보 내용 (manual 선택 시, 8~120자)'
         required: false
@@ -33,7 +32,7 @@ concurrency:
   # Minute dispatches may replace another pending collection run.
   # Keep deployments in a distinct group so a later minute tick cannot
   # cancel a queued push that must publish changed web/code assets.
-  group: refresh-renderer-${{ github.event_name == 'push' && 'code-deploy' || (inputs.task == 'manual' && 'manual-caption' || 'collection') }}
+  group: refresh-renderer
   cancel-in-progress: false
 jobs:
   update-and-deploy:
@@ -76,14 +75,16 @@ jobs:
         run: node runtime/scripts/secure_payload.mjs restore
       - name: Refresh runtime
         env:
-          TASK: ${{ inputs.task || 'live' }}
+          TASK: ${{ inputs.task || 'deploy' }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           MANUAL_TEXT: ${{ inputs.caption_text || '' }}
         run: |
           case "$TASK" in
             sample_a) mode=test_politics ;;
             sample_b) mode=test_earthquake ;;
             manual) mode=manual ;;
-            live) mode=live ;;
+            ai_live) mode=live; export NEWS_AI_ENABLED=1 ;;
+            live|deploy) echo 'No AI collection without live-aware dispatch'; exit 0 ;;
             *) echo 'Unknown task'; exit 1 ;;
           esac
           if [ "$mode" = manual ]; then
