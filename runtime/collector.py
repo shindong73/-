@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -23,11 +24,15 @@ from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 
+from ai_news import BREAKING_RE, VERSION as AI_REVIEW_VERSION
+from live_gate import is_live
+
 ROOT = Path(__file__).resolve().parent
 STORE_PATH = ROOT / "data" / "seen.json"
 OUT_PATH = ROOT / "private" / "payload.json"
 CONFIG_PATH = ROOT / "config.json"
 UTC = timezone.utc
+RSS_WORKERS = 8
 
 # RSS feeds are retrieved server-side: mobile devices do not directly contact them.
 # KBS/MBC discovery via Google News; not official broadcaster RSS.
@@ -135,7 +140,6 @@ DISASTER_FEEDS = [
 ]
 
 # Select verified recent politics articles with or without a breaking badge.
-BREAKING_RE = re.compile(r"(?:\[\s*(?:(?:긴급\s*)?속보|긴급)\s*\]|\(\s*속보\s*\)|【\s*속보\s*】|^\s*(?:속보|긴급)\s*[:：])", re.I)
 POLITICAL_RE = re.compile(
     r"대통령|대통령실|청와대|국회|법사위|법제사법위원회|인사청문|청문보고서|국정|정치|여당|야당|민주당|국민의힘|조국혁신당|"
     r"국무회의|정부|총리|장관|정당|선거|대선|총선|지방선거|의원|특검|탄핵|"
@@ -1177,6 +1181,17 @@ def same_story(a: str, b: str) -> bool:
             (len(common) >= 2 and jaccard >= .47 and sim >= .72))
 
 
+def ai_same_story(item: dict, entry: dict) -> bool:
+    original = item.get("source_title") or item["title"]
+    prior_original = entry.get("source_title") or entry["title"]
+    numbers = re.findall(r"\d[\d,.]*", original)
+    prior_numbers = re.findall(r"\d[\d,.]*", prior_original)
+    if numbers and prior_numbers and set(numbers) != set(prior_numbers):
+        # A changed number may be a material update. Leave it to GPT review.
+        return False
+    return same_story(original, prior_original) or same_story(item["title"], entry["title"])
+
+
 def stable_id(kind: str, link: str, title: str) -> str:
     return kind + "-" + hashlib.sha256((link or title).encode("utf-8")).hexdigest()[:24]
 
@@ -1193,11 +1208,11 @@ class AuditedRSS(list):
 
 def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[dict]:
     optional_direct = url in {JTBC_BACKUP, NEWS_FEEDS["JTBC"], MBC_DIRECT_POLITICS_RSS}
+    ai_mode = bool(settings.get("_ai_mode"))
     root = ET.fromstring(get_url(
-        url, attempts=1 if optional_direct else 2,
+        url, attempts=1 if ai_mode or optional_direct else 2,
         timeout=6 if optional_direct else 12
     ))
-    ai_mode = bool(settings.get("_ai_mode"))
     items = []
     counters = {"raw": 0, "excluded": 0, "priority_rejected": 0,
                 "politics": 0, "stale": 0, "recent": 0, "source": 0,
@@ -1408,7 +1423,16 @@ def make_manual(current: datetime, custom_text: str) -> dict:
     }
 
 
-def run(mode: str = "live", custom_text: str = "") -> dict:
+def persist_ai_reservation(state: dict) -> None:
+    """Save the reservation on main before an Actions run may spend it."""
+    write_json(STORE_PATH, state)
+    repo = ROOT.parent
+    subprocess.run(["git", "add", "--", str(STORE_PATH)], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-m", "chore: reserve AI review budget"], cwd=repo, check=True)
+    subprocess.run(["git", "push", "origin", "HEAD:refs/heads/main"], cwd=repo, check=True)
+
+
+def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) -> dict:
     settings = read_json(CONFIG_PATH, {})
     defaults = {
         "exclude_unfavorable_dem_news": True,
@@ -1453,7 +1477,7 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
         # lower-third. A concise approved headline can omit the actor, causing
         # the previously approved alert to disappear on the next refresh.
         original_title = old.get("source_title") or old.get("title", "")
-        ai_verified = old.get("review_engine") == "openai-v1"
+        ai_verified = old.get("review_engine") == AI_REVIEW_VERSION
         if not ai_verified and (excluded_ticker_topic(original_title)
                 or excluded_ticker_topic(old.get("title", ""))
                 or repeated_old_decision(original_title, current)):
@@ -1516,24 +1540,32 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
         # the rest of collection waiting for its repeated parse failure.
         # USGS is permanently disabled: no earthquake API fetch or dispatch.
         # Continue collecting national news and verified civil-defense warnings.
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            futures = {
-                pool.submit(fetch_rss, source, url, current, settings): (source, url)
-                for source, url in requests
-            }
-            for future in as_completed(futures):
-                source, url = futures[future]
-                try:
-                    fetched = future.result()
-                    news.extend(fetched)
-                    rejected_now.extend(getattr(fetched, "rejections", []))
-                    news_source_successes += 1
-                except Exception as exc:
-                    failures.append(f"{source} feed error: {exc}")
+        # A live check authorizes one wave with no queued work or HTTP retry.
+        # Checking each wave also keeps a full day of minute polls within the
+        # default YouTube API quota at the current number of feeds.
+        wave_size = RSS_WORKERS if ai_mode else len(requests)
+        with ThreadPoolExecutor(max_workers=RSS_WORKERS) as pool:
+            for start in range(0, len(requests), wave_size):
+                if ai_mode and not is_live():
+                    print("Broadcast offline or unverifiable; stop RSS collection and skip OpenAI.")
+                    return prev
+                futures = {
+                    pool.submit(fetch_rss, source, url, current, settings): source
+                    for source, url in requests[start:start + wave_size]
+                }
+                for future in as_completed(futures):
+                    try:
+                        fetched = future.result()
+                        news.extend(fetched)
+                        rejected_now.extend(getattr(fetched, "rejections", []))
+                        news_source_successes += 1
+                    except Exception as exc:
+                        failures.append(f"{futures[future]} feed error: {exc}")
         eligible_feed_articles = len(news)
         if ai_mode:
             from ai_news import review_candidates
-            news, ai_rejections, ai_status = review_candidates(news, history, seen, state, current)
+            news, ai_rejections, ai_status = review_candidates(
+                news, history, seen, state, now_utc(), persist_reservation=persist_reservation)
             rejected_now.extend(ai_rejections)
             if ai_status not in ("ok", "idle"):
                 failures.append("AI desk: " + ai_status)
@@ -1568,7 +1600,7 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
             if item["id"] in seen:
                 continue
             original_title = item.get("source_title") or item["title"]
-            ai_verified = item.get("review_engine") == "openai-v1"
+            ai_verified = item.get("review_engine") == AI_REVIEW_VERSION
             if (item["kind"] == "politics" and not ai_verified
                     and repeated_old_decision(original_title, current)):
                 seen[item["id"]] = iso(current)
@@ -1576,15 +1608,19 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
             # Same event across broadcasters and successive checks:
             # retain up to seven days of decision history, so a new article
             # cannot re-introduce a previously announced headline.
-            duplicate = not ai_verified and item["kind"] in ("politics", "warning") and any(
-                same_story(item["title"], entry["title"])
-                and (item["kind"] != "warning" or (
-                    abs((parse_date(item["published_at"]) -
-                         parse_date(entry["published_at"])).total_seconds()) <= 1200
-                    and entry.get("kind", "politics") == "warning"
-                ))
-                for entry in history
-            )
+            if ai_verified:
+                duplicate = any(ai_same_story(item, entry) for entry in history
+                                if entry.get("kind", "politics") != "warning")
+            else:
+                duplicate = item["kind"] in ("politics", "warning") and any(
+                    same_story(item["title"], entry["title"])
+                    and (item["kind"] != "warning" or (
+                        abs((parse_date(item["published_at"]) -
+                             parse_date(entry["published_at"])).total_seconds()) <= 1200
+                        and entry.get("kind", "politics") == "warning"
+                    ))
+                    for entry in history
+                )
             if duplicate:
                 seen[item["id"]] = iso(current)
                 duplicate_count += 1
@@ -1611,7 +1647,8 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
                 if item["kind"] == "politics":
                     politics_added += 1
                 history.append({"title": item["title"], "published_at": item["published_at"],
-                                "kind": item["kind"]})
+                                "kind": item["kind"],
+                                **({"source_title": original_title} if ai_verified else {})})
             if state.get("initialized"):
                 new.append({**item, "detected_at": iso(current)})
         print(f"Selection: newly_accepted={len(new)} rules_only={not ai_mode} duplicates_omitted={duplicate_count}")
@@ -1742,4 +1779,7 @@ if __name__ == "__main__":
                         choices=["live", "manual", "test_politics", "test_earthquake"])
     parser.add_argument("--text", default=os.getenv("TEST_TEXT", ""))
     args = parser.parse_args()
-    run(args.mode, args.text)
+    if args.mode == "live" and os.getenv("NEWS_AI_ENABLED") != "1":
+        print("Live collection requires the authenticated AI workflow.")
+        raise SystemExit(0)
+    run(args.mode, args.text, persist_reservation=persist_ai_reservation)

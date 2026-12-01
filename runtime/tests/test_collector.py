@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -12,6 +13,39 @@ T = datetime(2026, 11, 22, 1, 0, tzinfo=timezone.utc)
 SETTINGS = {'exclude_unfavorable_dem_news': True, 'headline_max_age_minutes': 90}
 
 class CollectorTests(unittest.TestCase):
+    @patch.dict(os.environ, {"NEWS_AI_ENABLED": "1"})
+    @patch("ai_news.review_candidates")
+    @patch("collector.fetch_rss", return_value=[])
+    def test_ai_rss_stops_before_first_or_later_wave(self, fetch, review):
+        for statuses, requests in (([False], 0), ([True, False], collector.RSS_WORKERS)):
+            with self.subTest(statuses=statuses), patch("collector.is_live", side_effect=statuses):
+                fetch.reset_mock()
+                collector.run("live")
+                self.assertEqual(fetch.call_count, requests)
+                review.assert_not_called()
+
+    @patch.dict(os.environ, {"NEWS_AI_ENABLED": "1"})
+    def test_two_ai_approved_outlets_do_not_publish_the_same_event(self):
+        articles = [dict(id=str(i), source=source, title=title,
+                         source_title="가상 공장 대형 화재로 소방 당국 진화 중", kind="disaster",
+                         review_engine="openai-v1", priority=110, published_at=T.isoformat())
+                    for i, (source, title) in enumerate((("KBS", "가상 공장에 대형 화재, 소방 진화 중"),
+                                                      ("MBC", "소방 당국, 가상 공장 화재 진압 중")))]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)
+            state = path / "seen.json"
+            state.write_text('{"initialized":true,"seen":{}}', encoding="utf-8")
+            with (patch.object(collector, "STORE_PATH", state),
+                  patch.object(collector, "OUT_PATH", path / "feed.json"),
+                  patch.object(collector, "now_utc", return_value=T),
+                  patch.object(collector, "is_live", return_value=True),
+                  patch.object(collector, "fetch_rss", return_value=[]),
+                  patch("ai_news.review_candidates", return_value=(articles, [], "ok"))):
+                result = collector.run("live")
+            self.assertEqual(len(result["items"]), 1)
+            self.assertEqual(result["history"][0]["source_title"], articles[0]["source_title"])
+            self.assertEqual(set(json.loads(state.read_text(encoding="utf-8"))["seen"]), {"0", "1"})
+
     def test_only_broadcaster_feeds(self):
         self.assertEqual(set(collector.NEWS_FEEDS), {'KBS', 'MBC', 'JTBC', '연합뉴스'})
         self.assertIn('yna.co.kr', '\n'.join(collector.NEWS_FEEDS.values()))

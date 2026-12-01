@@ -97,3 +97,28 @@ class TestAIReview(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             call_model({},"test")
         network.assert_not_called()
+
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_reservation_is_required_before_request_when_persistence_is_configured(self):
+        state = {}
+        def unavailable(saved):
+            self.assertGreater(saved["ai_budget_v1"]["reserved_micro_usd"], 0)
+            raise OSError("push failed")
+        with self.assertRaisesRegex(OSError, "push failed"):
+            review_candidates([self.article], [], {}, state, self.now,
+                lambda *_: self.fail("API called before persistence"), persist_reservation=unavailable)
+
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_model_cannot_copy_headline_or_add_casualty_numbers_or_orders(self):
+        article = {**self.article, "source_title":"【속보】 가상 공장에 큰불로 소방 당국 진화 중"}
+        for caption in ("가상 공장에 큰불로, 소방 당국 진화 중", "가상 공장 화재로 5명 사망",
+                        "가상 공장 화재로 수십 명이 다쳐", "가상 공장 화재로 대피령 발령"):
+            with self.subTest(caption=caption):
+                def reply(payload, key):
+                    response = self.reply(payload, key)
+                    response["output"][0]["content"][0]["text"] = json.dumps({"decisions":[
+                        {"id":"a", "selected":True, "caption":caption, "priority":110, "reason":"긴급"}]})
+                    return response
+                result, rejections, _ = review_candidates([article], [], {}, {}, self.now, reply)
+                self.assertEqual(result, [])
+                self.assertEqual(len(rejections), 1)

@@ -5,6 +5,7 @@ on:
     paths:
       - 'runtime/collector.py'
       - 'runtime/ai_news.py'
+      - 'runtime/live_gate.py'
       - 'runtime/config.json'
       - 'runtime/web/**'
       - 'cloudflare/**'
@@ -41,6 +42,9 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Re-runs must start from the current ledger even if queued earlier.
+          ref: ${{ github.ref_name == 'main' && 'main' || github.ref }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -84,12 +88,12 @@ jobs:
             sample_b) mode=test_earthquake ;;
             manual) mode=manual ;;
             ai_live)
-              if ! python runtime/live_gate.py; then
-                echo 'Broadcast offline or unverifiable; no collection and no OpenAI request.'
-                exit 0
-              fi
+              if [ "$GITHUB_REF" != 'refs/heads/main' ]; then exit 1; fi
+              git config user.name 'github-actions[bot]'
+              git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
               mode=live; export NEWS_AI_ENABLED=1 ;;
-            live|deploy) echo 'No AI collection without live-aware dispatch'; exit 0 ;;
+            deploy) python runtime/live_gate.py --probe; exit 0 ;;
+            live) echo 'No AI collection without live-aware dispatch'; exit 0 ;;
             *) echo 'Unknown task'; exit 1 ;;
           esac
           if [ "$mode" = manual ]; then
