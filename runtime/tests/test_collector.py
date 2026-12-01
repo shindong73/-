@@ -360,7 +360,7 @@ class CollectorTests(unittest.TestCase):
                 first = collector.run("live")
                 self.assertEqual(len(first["delivery_log"]), 1)
                 self.assertEqual(first["delivery_log"][0]["title"], news["title"])
-                self.assertEqual(first["delivery_log"][0]["display_seconds"], 30)
+                self.assertEqual(first["delivery_log"][0]["display_seconds"], 40)
                 second = collector.run("live")
                 self.assertEqual(len(second["delivery_log"]), 1)
                 test = collector.run("test_politics")

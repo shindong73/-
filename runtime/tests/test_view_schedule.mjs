@@ -95,6 +95,8 @@ assert.deepEqual(records,['first'],'first major story must start immediately');
 assert.equal(Number(stored.get('view-last-news-display-v1')),clock);
 assert.equal(ticker.canStartCaption({is_manual:true},clock),true,
   'operator manual caption bypasses the automatic cooldown');
+assert.equal(ticker.canStartCaption({kind:'disaster',priority:110},clock),true,
+  'disasters bypass automatic cooldown');
 assert.equal(ticker.canStartCaption({kind:'warning'},clock),true,
   'civil-defense warning bypasses the automatic cooldown');
 assert.equal(ticker.canStartCaption({kind:'politics',priority:90},clock),false,

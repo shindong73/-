@@ -1,0 +1,26 @@
+name: AI integration checks
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          python -m unittest discover -s runtime/tests -v
+          node --check runtime/web/view.js
+          node runtime/tests/test_view_editorial.mjs
+          node runtime/tests/test_view_schedule.mjs
+          node runtime/tests/test_history_csv.mjs
+          node runtime/tests/test_secure_payload.mjs
+          node cloudflare/tests/test-minute-dispatch.mjs

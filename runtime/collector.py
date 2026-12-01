@@ -122,6 +122,18 @@ WARNING_FEEDS = [
 ]
 
 
+# Additional discovery only: GPT determines actual severity and urgency.
+DISASTER_FEEDS = [
+    (source, "https://news.google.com/rss/search?" + urlencode({
+        "q": f'site:{domain} (중대재해 OR 산업재해 OR 대형화재 OR 산불 OR 붕괴 OR 폭발 OR 침수 OR 홍수 OR 태풍 OR 지진 OR 열차사고 OR 여객기 OR 여객선 OR 인명피해 OR 위급재난문자 OR 긴급재난문자 OR 대피명령 OR 대피령 OR 산사태) when:2h',
+        "hl": "ko", "gl": "KR", "ceid": "KR:ko"
+    }))
+    for source, domain in (
+        ("KBS", "news.kbs.co.kr"), ("MBC", "imnews.imbc.com"),
+        ("JTBC", "news.jtbc.co.kr"), ("연합뉴스", "yna.co.kr")
+    )
+]
+
 # Select verified recent politics articles with or without a breaking badge.
 BREAKING_RE = re.compile(r"(?:\[\s*(?:(?:긴급\s*)?속보|긴급)\s*\]|\(\s*속보\s*\)|【\s*속보\s*】|^\s*(?:속보|긴급)\s*[:：])", re.I)
 POLITICAL_RE = re.compile(
@@ -1185,6 +1197,7 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
         url, attempts=1 if optional_direct else 2,
         timeout=6 if optional_direct else 12
     ))
+    ai_mode = bool(settings.get("_ai_mode"))
     items = []
     counters = {"raw": 0, "excluded": 0, "priority_rejected": 0,
                 "politics": 0, "stale": 0, "recent": 0, "source": 0,
@@ -1239,23 +1252,23 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
     for item in candidates:
         counters["raw"] += 1
         title = clean_title(item.findtext("title") or item.findtext("{*}title") or "")
-        warning_title = confirmed_warning_caption(title)
+        warning_title = None if (ai_mode and excluded_ticker_topic(title)) else confirmed_warning_caption(title)
         # A fresh RSS timestamp cannot reset an already-known decision clock.
-        if repeated_old_decision(title, current):
+        if not ai_mode and repeated_old_decision(title, current):
             counters["stale"] += 1
             note_rejection(item, title, "이미 발표된 과거 징계 의결")
             continue
         # Excluded topics do not belong in any automatic ticker category.
-        if excluded_ticker_topic(title):
+        if not ai_mode and excluded_ticker_topic(title):
             counters["excluded"] += 1
             note_rejection(item, title, "사용자 제외 주제")
             continue
         # Stage 1: hard bans. Stage 2: verified concrete event classification.
         # A breaking badge is not enough: only high-impact completed actions
         # enter the politics queue. Civil-defense warnings are separate.
-        priority = (100 if warning_title else headline_priority(
+        priority = (100 if warning_title else 0) if ai_mode else (100 if warning_title else headline_priority(
             title, block_negative=bool(settings["exclude_unfavorable_dem_news"])))
-        if not warning_title and (
+        if not ai_mode and not warning_title and (
                 "경계경보" in title.replace(" ", "")
                 or re.search(r"미사일|탄도탄|탄도미사일|발사체|ICBM|SLBM", title, re.I)
                 or not priority):
@@ -1313,7 +1326,7 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
             if not (host == expected or host.endswith("." + expected)):
                 continue
         counters["source"] += 1
-        rewritten = warning_title or rewrite_headline(title)
+        rewritten = warning_title or (title if ai_mode else rewrite_headline(title))
         # Stage 3: never broadcast unchanged/unsafe publisher headlines.
         if not rewritten:
             counters["rewrite_rejected"] += 1
@@ -1323,7 +1336,7 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
             "id": stable_id(source, link, title),
             "kind": "warning" if warning_title else "politics",
             "title": rewritten or title,
-            "caption_ready": True,
+            "caption_ready": bool(warning_title or not ai_mode),
             "priority": priority,
             "source_title": title,
             "source": source,
@@ -1331,6 +1344,7 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
             "link": link,
             "is_test": False,
             "is_breaking": bool(BREAKING_RE.search(title)),
+            **({"disaster_discovery": True} if ai_mode and (source, url) in DISASTER_FEEDS else {}),
         })
     # Keep titles in the encrypted audit only. Public Actions logs show counts.
     youngest = min(ages_minutes) if ages_minutes else "n/a"
@@ -1404,6 +1418,8 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
         "max_news_per_run": 3,
     }
     settings = {**defaults, **settings}
+    ai_mode = mode == "live" and os.getenv("NEWS_AI_ENABLED") == "1"
+    settings["_ai_mode"] = ai_mode
     current = now_utc()
     state = read_json(STORE_PATH, {"initialized": False, "seen": {}})
     seen = state.get("seen", {}) if isinstance(state.get("seen", {}), dict) else {}
@@ -1437,10 +1453,15 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
         # lower-third. A concise approved headline can omit the actor, causing
         # the previously approved alert to disappear on the next refresh.
         original_title = old.get("source_title") or old.get("title", "")
-        if (excluded_ticker_topic(original_title)
+        ai_verified = old.get("review_engine") == "openai-v1"
+        if not ai_verified and (excluded_ticker_topic(original_title)
                 or excluded_ticker_topic(old.get("title", ""))
                 or repeated_old_decision(original_title, current)):
             continue
+        if old.get("kind") == "disaster":
+            published = parse_date(old.get("published_at"))
+            if not ai_verified or not published or published < current - timedelta(minutes=30):
+                continue
         if old.get("kind") == "warning":
             if confirmed_warning_caption(original_title) != old.get("title"):
                 continue
@@ -1448,7 +1469,7 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
             if not published or published < current - timedelta(
                     minutes=settings.get("warning_max_age_minutes", 15)):
                 continue
-        if old.get("kind") == "politics" and not old.get("is_manual"):
+        if old.get("kind") == "politics" and not old.get("is_manual") and not ai_verified:
             if not headline_priority(
                 original_title, block_negative=bool(settings["exclude_unfavorable_dem_news"])):
                 continue
@@ -1488,6 +1509,8 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
         requests += ETHICS_FEEDS
         requests += PRESIDENT_FEEDS
         requests += WARNING_FEEDS
+        if ai_mode:
+            requests += DISASTER_FEEDS
         requests += [("JTBC", JTBC_BACKUP), ("JTBC", JTBC_POLITICS_SEARCH)]
         # MBC direct feed currently delivers malformed XML; no longer block
         # the rest of collection waiting for its repeated parse failure.
@@ -1508,6 +1531,12 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
                 except Exception as exc:
                     failures.append(f"{source} feed error: {exc}")
         eligible_feed_articles = len(news)
+        if ai_mode:
+            from ai_news import review_candidates
+            news, ai_rejections, ai_status = review_candidates(news, history, seen, state, current)
+            rejected_now.extend(ai_rejections)
+            if ai_status not in ("ok", "idle"):
+                failures.append("AI desk: " + ai_status)
         news.sort(key=lambda x: (
             x.get("priority", (
                 100 if x["kind"] == "warning" else
@@ -1532,21 +1561,22 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
             x["published_at"]
         ), reverse=True)
         # Everything after this point is deterministic; no external AI calls.
-        print(f"Rules-only desk: validated candidates={len(candidate)}")
+        print(f"{'AI' if ai_mode else 'Rules-only'} desk: validated candidates={len(candidate)}")
         politics_added = 0
         duplicate_count = 0
         for item in candidate:
             if item["id"] in seen:
                 continue
             original_title = item.get("source_title") or item["title"]
-            if (item["kind"] == "politics"
+            ai_verified = item.get("review_engine") == "openai-v1"
+            if (item["kind"] == "politics" and not ai_verified
                     and repeated_old_decision(original_title, current)):
                 seen[item["id"]] = iso(current)
                 continue
             # Same event across broadcasters and successive checks:
             # retain up to seven days of decision history, so a new article
             # cannot re-introduce a previously announced headline.
-            duplicate = item["kind"] in ("politics", "warning") and any(
+            duplicate = not ai_verified and item["kind"] in ("politics", "warning") and any(
                 same_story(item["title"], entry["title"])
                 and (item["kind"] != "warning" or (
                     abs((parse_date(item["published_at"]) -
@@ -1563,7 +1593,7 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
                 original_title = item.get("source_title") or item["title"]
                 # Stage 4: final decision, applied also to synthetic/legacy
                 # candidates before deduplication or state consumption.
-                if not headline_priority(
+                if not ai_verified and not headline_priority(
                         original_title, block_negative=bool(settings["exclude_unfavorable_dem_news"])):
                     seen[item["id"]] = iso(current)
                     continue
@@ -1575,16 +1605,16 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
                 # be picked up by the next RSS check instead of silently lost.
                 continue
             seen[item["id"]] = iso(current)
-            if item["kind"] == "politics":
+            if item["kind"] == "politics" and not ai_verified:
                 item = {**item, "rules_approved": True}
-            if item["kind"] in ("politics", "warning"):
+            if item["kind"] in ("politics", "warning", "disaster"):
                 if item["kind"] == "politics":
                     politics_added += 1
                 history.append({"title": item["title"], "published_at": item["published_at"],
                                 "kind": item["kind"]})
             if state.get("initialized"):
                 new.append({**item, "detected_at": iso(current)})
-        print(f"Selection: newly_accepted={len(new)} rules_only=True duplicates_omitted={duplicate_count}")
+        print(f"Selection: newly_accepted={len(new)} rules_only={not ai_mode} duplicates_omitted={duplicate_count}")
         state["initialized"] = True
     else:
         raise ValueError(f"Unknown mode: {mode}")
@@ -1640,7 +1670,7 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
             "published_at": item["published_at"],
             "detected_at": item.get("detected_at") or iso(current),
             "link": item.get("link", ""),
-            "display_seconds": 30
+            "display_seconds": 40
         })
         logged_ids.add(item["id"])
     delivery_log = delivery_log[-500:]
@@ -1658,7 +1688,7 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
     output = {
         "generated_at": iso(current) if active != old_items else prev.get("generated_at"),
         "update_interval_minutes": 1,
-        "display_seconds": 30,
+        "display_seconds": 40,
         "items": active,
         "history": history[-300:],
         "delivery_log": delivery_log,
@@ -1669,7 +1699,8 @@ def run(mode: str = "live", custom_text: str = "") -> dict:
             "rss_sources_ok": news_source_successes,
             "eligible_feed_articles": eligible_feed_articles,
             "candidate_articles": candidate_articles,
-            "newly_selected": len(new)
+            "newly_selected": len(new),
+            **({"ai_status": ai_status, "ai_budget": state.get("ai_budget_v1", {})} if ai_mode else {})
         } if mode == "live" else prev.get("selection_diagnostics", {})),
         "last_check_errors": failures,
         # This heartbeat tracks a successful broadcaster request, not merely

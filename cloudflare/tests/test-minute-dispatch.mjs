@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import worker, {requestCollection} from "../minute-dispatch.mjs";
+import worker, {requestCollection, isBroadcastLive} from "../minute-dispatch.mjs";
 
 const secret="only-a-test-token";
 const calls=[];
@@ -69,15 +69,51 @@ assert.equal((await noTokenHealth.json()).github_token_configured,false);
 assert.equal((await worker.fetch(new Request(healthUrl,{method:"POST"}),{})).status,404);
 // Exercise actual scheduled() invocation without sending a real API request.
 const oldFetch = globalThis.fetch;
-globalThis.fetch = mockFetch;
+const ytEnv={GITHUB_DISPATCH_TOKEN:secret,YOUTUBE_CLIENT_ID:"test-id",
+  YOUTUBE_CLIENT_SECRET:"test-secret",YOUTUBE_REFRESH_TOKEN:"test-refresh"};
+let live = false;
+globalThis.fetch = async(url,opts)=>{
+  if(url.includes("oauth2.googleapis.com")) return {ok:true,json:async()=>({access_token:"test",expires_in:3600})};
+  if(url.includes("youtube/v3/liveBroadcasts")) return {ok:true,json:async()=>({items:live?[{status:{lifeCycleStatus:"live"}}]:[]})};
+  return mockFetch(url,opts);
+};
 try {
+  assert.equal(await isBroadcastLive(ytEnv),false);
+  const idle=[];
+  await worker.scheduled({cron:"* * * * *"},ytEnv,{waitUntil(p){idle.push(p);}});
+  await Promise.all(idle);
+  assert.equal(calls.length,1);
+  live=true;
   const promises=[];
-  await worker.scheduled({cron:"* * * * *"},{GITHUB_DISPATCH_TOKEN:secret},{
+  await worker.scheduled({cron:"* * * * *"},ytEnv,{
     waitUntil(p) {promises.push(p);}
   });
   assert.equal(promises.length,1);
   await Promise.all(promises);
   assert.equal(calls.length,2);
+  assert.equal(JSON.parse(calls[1].opts.body).inputs.task,"ai_live");
 } finally { globalThis.fetch=oldFetch; }
 console.log("Cron scheduled() and read-only health endpoint tests OK");
 
+
+const liveStatusUrl = "https://test.example.workers.dev/live-status";
+assert.equal((await worker.fetch(new Request(liveStatusUrl),env)).status,401);
+assert.equal((await worker.fetch(new Request(liveStatusUrl),{})).status,503);
+const beforeFetch=globalThis.fetch;
+try {
+  const liveEnv={...env,YOUTUBE_CLIENT_ID:"test-id",YOUTUBE_CLIENT_SECRET:"test-secret",YOUTUBE_REFRESH_TOKEN:"test-refresh"};
+  let liveNow=false;
+  globalThis.fetch=async(url)=>{
+    if(url.includes("oauth2.googleapis.com"))return {ok:true,json:async()=>({access_token:"test",expires_in:3600})};
+    if(url.includes("youtube/v3/liveBroadcasts"))return {ok:true,json:async()=>({items:liveNow?[{status:{lifeCycleStatus:"live"}}]:[]})};
+    throw Error("unexpected request");
+  };
+  const req=()=>new Request(liveStatusUrl,{headers:{Authorization:"Bearer "+hash}});
+  assert.deepEqual(await (await worker.fetch(req(),liveEnv)).json(),{live:false});
+  liveNow=true;
+  assert.deepEqual(await (await worker.fetch(req(),liveEnv)).json(),{live:true});
+  globalThis.fetch=async()=>{throw Error("network failure")};
+  const bad=await worker.fetch(req(),liveEnv);
+  assert.equal(bad.status,503);
+  assert.deepEqual(await bad.json(),{live:false});
+} finally {globalThis.fetch=beforeFetch;}

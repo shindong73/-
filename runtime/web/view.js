@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const SCRIPT_VERSION = 'adaptive-captions-20261128b';
+  const SCRIPT_VERSION = 'ai-live-news-20261201b';
   const DISPLAY_MS = 40000;
   // Smart start-to-start gap. High-impact national decisions should not
   // become stale during a fixed 12-minute wait. Never overlap 40s captions.
@@ -13,7 +13,7 @@
   // Never replay a civil-defense warning outside its short 15-minute window.
   const MAX_AGE_MS = 50 * 60 * 1000;
   const WARNING_MAX_AGE_MS = 15 * 60 * 1000;
-  const maxDisplayAge = item => item?.kind === 'warning' ? WARNING_MAX_AGE_MS : MAX_AGE_MS;
+  const maxDisplayAge = item => item?.kind === 'warning' ? WARNING_MAX_AGE_MS : item?.kind === 'disaster' ? 30 * 60 * 1000 : MAX_AGE_MS;
   const frame = document.querySelector('#frame');
   const bar = document.querySelector('#bar');
   const strip = document.querySelector('#red-strip');
@@ -159,7 +159,7 @@
   } catch (_) { /* An unavailable storage backend must not break the ticker. */ }
   function captionGapMs(item) {
     if (item?.is_test === true || item?.is_manual === true ||
-        item?.kind === 'warning') return 0;
+        ['warning','disaster'].includes(item?.kind)) return 0;
     return Number(item?.priority || 0) >= MAJOR_PRIORITY
       ? MAJOR_GAP_MS : REGULAR_GAP_MS;
   }
@@ -278,6 +278,16 @@
     if (String(item.source || '').trim().toUpperCase() === 'USGS'
         || String(item.id || '').toLowerCase().startsWith('usgs-')) return false;
     const sourceTitle = typeof item.source_title === 'string' ? item.source_title : '';
+    // AI editorial decisions are made server-side. Validate only provenance,
+    // caption format and the versioned approval marker, not political words.
+    if (item.review_engine === 'openai-v1') {
+      return ((item.kind === 'politics' && [80,90,95].includes(item.priority)) ||
+              (item.kind === 'disaster' && item.priority === 110)) && item.caption_ready === true
+        && ['KBS','MBC','JTBC','연합뉴스'].includes(item.source)
+        && !!sourceTitle && item.title.length >= 8 && item.title.length <= 90
+        && normalizedPublisherTitle(sourceTitle) !== normalizedPublisherTitle(item.title)
+        && !/[\x00-\x1f\x7f]/.test(item.title);
+    }
     if (excludedHeadline(item.title) || excludedHeadline(sourceTitle)) return false;
     // GitHub Actions-authenticated operator captions are original user text,
     // not headlines copied from a publisher. They need no source_title rewrite.
@@ -358,7 +368,7 @@
     if (window.obsstudio && document.visibilityState === 'hidden') return;
     while (queue.length) {
       const item = queue[0];
-      const discovered = Date.parse(item.detected_at || item.published_at);
+      const discovered = Date.parse(item.kind === 'disaster' ? item.published_at : (item.detected_at || item.published_at));
       // A large backlog must not play old news after its configured TTL.
       if (!Number.isFinite(discovered) || discovered < Date.now() - maxDisplayAge(item) ||
           discovered > Date.now() + 300000 || seen[item.id] || !allowBroadcast(item)) {
@@ -379,8 +389,8 @@
     if (!allowBroadcast(item)) return;
     if (!item || typeof item.id !== 'string' || typeof item.title !== 'string'
       || !item.id || !item.title || seen[item.id] || queued.has(item.id)) return;
-    if (!['politics','earthquake','warning'].includes(item.kind)) return;
-    const discovered = Date.parse(item.detected_at || item.published_at);
+    if (!['politics','earthquake','warning','disaster'].includes(item.kind)) return;
+    const discovered = Date.parse(item.kind === 'disaster' ? item.published_at : (item.detected_at || item.published_at));
     if (!Number.isFinite(discovered) || discovered < Date.now() - maxDisplayAge(item) || discovered > Date.now() + 300000) return;
     queued.add(item.id);
     queue.push(item);
