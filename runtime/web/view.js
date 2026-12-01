@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const SCRIPT_VERSION = 'ai-live-news-20261201d';
+  const SCRIPT_VERSION = 'ai-live-news-20261201e';
   const DISPLAY_MS = 40000;
   // Smart start-to-start gap. High-impact national decisions should not
   // become stale during a fixed 12-minute wait. Never overlap 40s captions.
