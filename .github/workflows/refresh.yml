@@ -81,7 +81,6 @@ jobs:
           TASK: ${{ inputs.task || 'deploy' }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           LIVE_GATE_SECRET: ${{ secrets.VIEW_PASSPHRASE }}
-          MANUAL_TEXT: ${{ inputs.caption_text || '' }}
         run: |
           case "$TASK" in
             sample_a) mode=test_politics ;;
@@ -100,6 +99,7 @@ jobs:
             *) echo 'Unknown task'; exit 1 ;;
           esac
           if [ "$mode" = manual ]; then
+            MANUAL_TEXT="$(jq -r '.inputs.caption_text // ""' "$GITHUB_EVENT_PATH")"
             python runtime/collector.py --mode manual --text "$MANUAL_TEXT"
           else
             python runtime/collector.py --mode "$mode"

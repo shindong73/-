@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const SCRIPT_VERSION = 'ai-live-news-20261201c';
+  const SCRIPT_VERSION = 'ai-live-news-20261201d';
   const DISPLAY_MS = 40000;
   // Smart start-to-start gap. High-impact national decisions should not
   // become stale during a fixed 12-minute wait. Never overlap 40s captions.
@@ -289,12 +289,11 @@
         && !/[\x00-\x1f\x7f]/.test(item.title);
     }
     if (excludedHeadline(item.title) || excludedHeadline(sourceTitle)) return false;
-    // GitHub Actions-authenticated operator captions are original user text,
-    // not headlines copied from a publisher. They need no source_title rewrite.
+    // The collector already validated operator captions. The automatic RSS
+    // desk's geographic filter does not decide whether to show manual text.
     if (item.kind === 'politics' && item.is_manual === true &&
         item.source === '직접 입력' && String(item.id||'').startsWith('manual-')) {
-      return !foreignHeadline.test(item.title)
-        && !/(?:북한|미사일|탄도탄|탄도미사일|발사체|ICBM|SLBM)/i.test(item.title);
+      return !/(?:북한|미사일|탄도탄|탄도미사일|발사체|ICBM|SLBM)/i.test(item.title);
     }
     if (item.kind === 'warning') {
       // A warning has a sanitized regional headline. Military or missile
