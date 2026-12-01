@@ -102,6 +102,14 @@ assert.equal(allowed({
   source:"직접 입력",is_manual:true,id:"manual-test-a"
 }),true, "GitHub-authenticated user authored headline needs no publisher rewrite");
 assert.equal(allowed({
+  kind:"politics", title:"미국 의회, 예산안 최종 의결", source_title:"",
+  source:"직접 입력",is_manual:true,id:"manual-international"
+}),true,"authenticated manual caption is independent of the automatic geographic filter");
+assert.equal(allowed({
+  kind:"politics", title:"미국 의회, 예산안 최종 의결",
+  source_title:"미국 의회에서 예산안 마지막 표결 완료", source:"KBS"
+}),false,"the geographic filter still applies to automatically collected legacy news");
+assert.equal(allowed({
   kind:"politics",
   title:"선관위 부정선거 언급",
   source_title:"",
