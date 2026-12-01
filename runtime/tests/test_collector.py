@@ -400,6 +400,10 @@ class CollectorTests(unittest.TestCase):
                 test = collector.run("test_politics")
                 self.assertEqual(len(test["delivery_log"]), 1)
                 self.assertNotIn("테스트", test["delivery_log"][0]["title"])
+                sample_id = next(item["id"] for item in test["items"] if item.get("is_test"))
+                next_test = collector.run("test_earthquake")
+                self.assertIn(sample_id, {item["id"] for item in next_test["items"]})
+                self.assertEqual(len(next_test["delivery_log"]), 1)
 
     def test_health_heartbeat_persists_even_without_new_stories(self):
         with tempfile.TemporaryDirectory() as tmp:

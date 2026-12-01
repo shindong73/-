@@ -152,9 +152,12 @@ assert.equal(allowed({kind:"earthquake",title:"한반도 인근 규모 4.4 지�
 assert.equal(allowed({kind:"warning",title:"울릉도 경계경보 발령",
   source_title:"울릉도 경계경보 발령",source:"USGS"}),false,
   "USGS cannot re-enter through a different caption kind");
-assert.equal(allowed({kind:"earthquake",title:"[테스트] 지진 모의 상황",
-  source:"방송 테스트 · 실제 뉴스 아님",is_test:true}),true,
-  "explicit manual simulations can still be tested without live USGS");
+for (const kind of ["politics","earthquake"]) {
+  const sample = {id:"test-mock",kind,title:"[테스트] 모의 속보",source:"방송 테스트 · 실제 뉴스 아님",is_test:true};
+  assert.equal(allowed(sample),true, "both workflow samples can display without a publisher title");
+  assert.equal(allowed({...sample,title:"모의 속보"}),false,"test captions must be visibly marked");
+  assert.equal(allowed({...sample,source:"KBS"}),false,"a publisher cannot use the test path");
+}
 
 assert.equal(allowed({
   kind:"politics",
