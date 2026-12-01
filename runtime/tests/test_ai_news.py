@@ -183,3 +183,28 @@ class TestAIReview(unittest.TestCase):
                 result, rejections, _ = review_candidates([article], [], {}, {}, self.now, reply)
                 self.assertEqual(result, [])
                 self.assertEqual(len(rejections), 1)
+
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_routine_road_crash_rejected_at_all_priorities(self):
+        article = {**self.article, "source_title":"영동고속도로 역주행 사고로 2명 사망",
+                   "disaster_discovery":True}
+        for priority in (80,90,95,110):
+            with self.subTest(priority=priority):
+                def reply(payload, key):
+                    response = self.reply(payload, key)
+                    response["output"][0]["content"][0]["text"] = json.dumps({"decisions":[
+                        {"id":"a","selected":True,"caption":"영동고속도로 역주행으로 2명 사망",
+                         "priority":priority,"reason":"긴급"}]})
+                    return response
+                result, rejects, status = review_candidates([article], [], {}, {}, self.now, reply)
+                self.assertEqual(status,"ok")
+                self.assertEqual(result,[])
+                self.assertIn("국가적 재난 기준", rejects[0]["reason"])
+
+    def test_road_emergency_threshold(self):
+        from ai_news import routine_road_incident
+        self.assertTrue(routine_road_incident("고속도로 추돌 사고로 2명 사망"))
+        self.assertFalse(routine_road_incident("고속도로 연쇄 추돌로 12명 사망"))
+        self.assertFalse(routine_road_incident("터널 사고로 주민 긴급 대피령 발령"))
+        self.assertFalse(routine_road_incident("정부, 새 교통 정책 발표"))
+
