@@ -24,7 +24,7 @@ from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 
-from ai_news import BREAKING_RE, VERSION as AI_REVIEW_VERSION
+from ai_news import BREAKING_RE, VERSION as AI_REVIEW_VERSION, breaking_caption, comparable_caption
 from live_gate import is_live
 
 ROOT = Path(__file__).resolve().parent
@@ -208,6 +208,16 @@ NEGATIVE_TERMS = re.compile(
     r"문책|질타|특혜|실패|부실|무능|사과\s*(?:요구|촉구)|"
     r"탄핵\s*(?:요구|촉구)|수사\s*(?:요구|촉구)"
 )
+PROGRESSIVE_ACTORS = re.compile(r"범진보|진보\s*(?:진영|정당|정치권|후보|의원|당)|정의당|진보계")
+ADVERSE_OUTCOME = re.compile(
+    r"낙선|패배|부결|파면|직위\s*상실|당선\s*무효|당원권.{0,12}?정지|"
+    r"지지율.{0,8}(?:하락|급락)|승인\s*거부"
+)
+ANTI_LEE_ADVERSE = re.compile(
+    r"(?:반명\s*(?:계|파|인사|진영|의원)|이재명\s*(?:대통령\s*)?반대파).{0,42}?"
+    r"(?:압수수색|소환|구속|체포|기소|유죄|징역|실형|사퇴|사임|징계|제명|당원권\s*정지|낙선|패배|파면|벌금|당선\s*무효)"
+)
+MEMBER_SUSPENSION = r"당원권.{0,12}?정지"
 # Headline-only editorial selection is fallible; negative terms for unrelated
 # public figures do not necessarily indicate criticism of the governing party.
 
@@ -677,16 +687,26 @@ def headline_priority(title: str, *, block_negative: bool = True) -> int:
     return 0
 
 
-def unfavorable_democrat_report(title: str) -> bool:
+def editorial_exception(title: str) -> bool:
+    if re.search(r"요구|촉구|검토|전망|예고|청원|가능성|추진|예정|주장|의혹|논란|미확정|확정되지|아니다|사실무근", title):
+        return False
+    if ANTI_LEE_ADVERSE.search(title):
+        return True
+    return "최민희" in title and bool(re.search(MEMBER_SUSPENSION + r".{0,24}?(?:확정|최종\s*의결)", title))
+
+
+def unfavorable_democrat_report(title: str, *, ai_policy: bool = False) -> bool:
     """Editorial omission for non-confirmed adverse partisan reports.
 
     Preserve the user's explicitly requested coverage of final national
     personnel decisions and formal national-party disciplinary rulings.
     This is selective curation, not a neutral or comprehensive news feed.
     """
-    if not (DEM_ACTORS.search(title) and NEGATIVE_TERMS.search(title)):
+    actor = DEM_ACTORS.search(title) or (ai_policy and PROGRESSIVE_ACTORS.search(title))
+    adverse = NEGATIVE_TERMS.search(title) or (ai_policy and ADVERSE_OUTCOME.search(title))
+    if not (actor and adverse):
         return False
-    if confirmed_major_party_discipline(title):
+    if not ai_policy and confirmed_major_party_discipline(title):
         return False
     if confirmed_presidential_minister_approval(title):
         return False
@@ -702,6 +722,17 @@ def unfavorable_democrat_report(title: str) -> bool:
     if re.search(r"부패\s*(?:척결|방지|근절)|비리\s*(?:근절|방지)", title):
         return False
     return True
+
+
+def excluded_automatic_politics(item: dict) -> bool:
+    if item.get("is_manual") or item.get("is_test") or item.get("kind") not in ("politics", "disaster"):
+        return False
+    caption = item.get("title") or ""
+    original = item.get("source_title") or caption
+    return not editorial_exception(original) and (
+        unfavorable_democrat_report(original, ai_policy=True)
+        or unfavorable_democrat_report(caption, ai_policy=True)
+    )
 
 
 def political_ok(title: str, *, block_negative: bool) -> bool:
@@ -1432,6 +1463,24 @@ def persist_ai_reservation(state: dict) -> None:
     subprocess.run(["git", "push", "origin", "HEAD:refs/heads/main"], cwd=repo, check=True)
 
 
+def restyle_active_captions(items: list, *, block_negative: bool = True) -> list:
+    styled = []
+    for item in items:
+        if isinstance(item, dict) and block_negative and excluded_automatic_politics(item):
+            continue
+        if not isinstance(item, dict) or item.get("review_engine") != AI_REVIEW_VERSION:
+            styled.append(item)
+            continue
+        previous = item.get("title") or ""
+        caption = breaking_caption(previous)
+        if not 8 <= len(caption) <= 90:
+            continue
+        if caption != previous and comparable_caption(caption) == comparable_caption(item.get("source_title") or ""):
+            continue
+        styled.append({**item, "title": caption} if caption != previous else item)
+    return styled
+
+
 def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) -> dict:
     settings = read_json(CONFIG_PATH, {})
     defaults = {
@@ -1442,6 +1491,15 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
         "max_news_per_run": 3,
     }
     settings = {**defaults, **settings}
+    block_negative = bool(settings["exclude_unfavorable_dem_news"])
+    if mode == "restyle":
+        prev = read_json(OUT_PATH, {"items": []})
+        items = restyle_active_captions(prev["items"], block_negative=block_negative)
+        if items != prev["items"]:
+            prev["items"] = items
+            write_json(OUT_PATH, prev)
+            print("Updated the active automatic caption queue.")
+        return prev
     ai_mode = mode == "live" and os.getenv("NEWS_AI_ENABLED") == "1"
     settings["_ai_mode"] = ai_mode
     current = now_utc()
@@ -1463,7 +1521,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
         and current - timedelta(days=7) <= date <= current + timedelta(minutes=5)
     ][-300:]
     recent: list[dict] = []
-    for old in prev.get("items", []):
+    for old in restyle_active_captions(prev.get("items", []), block_negative=block_negative and ai_mode):
         if not isinstance(old, dict) or not old.get("id") or not old.get("title"):
             continue
         # Purge old USGS or automated quake entries from the active queue.
@@ -1565,7 +1623,8 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
         if ai_mode:
             from ai_news import review_candidates
             news, ai_rejections, ai_status = review_candidates(
-                news, history, seen, state, now_utc(), persist_reservation=persist_reservation)
+                news, history, seen, state, now_utc(), persist_reservation=persist_reservation,
+                block_negative=block_negative)
             rejected_now.extend(ai_rejections)
             if ai_status not in ("ok", "idle"):
                 failures.append("AI desk: " + ai_status)
@@ -1601,6 +1660,12 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
                 continue
             original_title = item.get("source_title") or item["title"]
             ai_verified = item.get("review_engine") == AI_REVIEW_VERSION
+            if ai_mode and block_negative and excluded_automatic_politics(item):
+                seen[item["id"]] = iso(current)
+                rejected_now.append({"id":item["id"], "source":item["source"], "title":original_title,
+                    "published_at":item["published_at"], "first_seen_at":iso(current),
+                    "reason":"자동 속보 편집 기준에 따라 제외"})
+                continue
             if (item["kind"] == "politics" and not ai_verified
                     and repeated_old_decision(original_title, current)):
                 seen[item["id"]] = iso(current)
@@ -1658,8 +1723,8 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
 
     # Unique rejected-source articles, encrypted just like selected/displayed
     # captions. A title accepted through another RSS route is not "dropped".
-    accepted_titles = {(item.get("source"), item.get("source_title"))
-                       for item in news}
+    accepted_titles = {(item.get("source"), item.get("source_title")) for item in news
+                       if not (ai_mode and block_negative and excluded_automatic_politics(item))}
     merged_rejections: dict[str, dict] = {}
     for entry in [*old_rejections, *rejected_now]:
         if (not isinstance(entry, dict) or not entry.get("id")
@@ -1776,7 +1841,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", default=os.getenv("ALERT_MODE", "live"),
-                        choices=["live", "manual", "test_politics", "test_earthquake"])
+                        choices=["live", "manual", "test_politics", "test_earthquake", "restyle"])
     parser.add_argument("--text", default=os.getenv("TEST_TEXT", ""))
     args = parser.parse_args()
     if args.mode == "live" and os.getenv("NEWS_AI_ENABLED") != "1":
