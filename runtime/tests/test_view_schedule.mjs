@@ -178,6 +178,18 @@ ticker.offer({...article('manual-now','politics',200),
 advance(40360);
 assert.equal(records.at(-1),'manual-now',
   'manual headline broadcasts after current caption closes');
+const sample = {...article('test-offline','politics',0),is_test:true,title:'[테스트] 가상 속보'};
+ticker.offer(article('ordinary-cooldown','politics',80));
+ticker.offer(sample);
+context.document.visibilityState='hidden';
+advance(40360);
+assert.equal(ticker.seen[sample.id],undefined,'hidden source leaves the sample queued');
+context.document.visibilityState='visible';
+ticker.next();
+assert.ok(ticker.seen[sample.id],'visible OBS source displays the sample despite ordinary-news cooldown');
+assert.equal(context.headline.textContent,sample.title);
+assert.equal(records.includes(sample.id),false,'the sample is not recorded as a real display');
+assert.equal(ticker.queued.has('ordinary-cooldown'),true);
 assert.ok(view.includes('다음 기사 대기: '),
   'diagnosis must show the current pending item cooldown');
 assert.ok(view.includes('송출 간격: 일반 2분 / 주요 45초'),

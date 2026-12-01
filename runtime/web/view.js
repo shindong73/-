@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const SCRIPT_VERSION = 'ai-live-news-20261201f';
+  const SCRIPT_VERSION = 'ai-live-news-20261202a';
   const DISPLAY_MS = 40000;
   // Smart start-to-start gap. High-impact national decisions should not
   // become stale during a fixed 12-minute wait. Never overlap 40s captions.
@@ -277,6 +277,13 @@
     // reintroduced source, even before their 16-minute feed TTL expires.
     if (String(item.source || '').trim().toUpperCase() === 'USGS'
         || String(item.id || '').toLowerCase().startsWith('usgs-')) return false;
+    // Both explicit workflow fixtures can render without a publisher article.
+    if (item.is_test === true) {
+      return ['politics','earthquake'].includes(item.kind)
+        && String(item.id || '').startsWith('test-')
+        && item.source === '방송 테스트 · 실제 뉴스 아님'
+        && item.title.startsWith('[테스트] ');
+    }
     const sourceTitle = typeof item.source_title === 'string' ? item.source_title : '';
     // AI editorial decisions are made server-side. Validate only provenance,
     // caption format and the versioned approval marker, not political words.
@@ -306,12 +313,7 @@
         && !/(?:북한|미사일|탄도탄|발사체|ICBM)/.test(item.title)
         && !/(?:훈련|모의|가상|예고|예정|가능성|검토|테스트)/.test(original);
     }
-    // Earthquake simulation remains possible only through explicit manual tests;
-    // no live earthquake item can be replayed from earlier encrypted feeds.
-    if (item.kind !== 'politics') {
-      return item.kind === 'earthquake' && item.is_test === true
-        && String(item.source || '').includes('방송 테스트');
-    }
+    if (item.kind !== 'politics') return false;
     // Never display a publisher-original sentence as the scrolling headline.
     // Legacy feed entries without an original cannot prove their rewrite.
     if (!sourceTitle || normalizedPublisherTitle(sourceTitle) ===
@@ -384,6 +386,13 @@
       return;
     }
   }
+  function compareQueued(a,b) {
+    const priorityA = a.is_test ? 150 : Number(a.priority) || 0;
+    const priorityB = b.is_test ? 150 : Number(b.priority) || 0;
+    return Number(b.kind === 'warning') - Number(a.kind === 'warning')
+      || priorityB - priorityA
+      || Date.parse(a.detected_at || a.published_at) - Date.parse(b.detected_at || b.published_at);
+  }
   function offer(item) {
     if (!allowBroadcast(item)) return;
     if (!item || typeof item.id !== 'string' || typeof item.title !== 'string'
@@ -393,9 +402,7 @@
     if (!Number.isFinite(discovered) || discovered < Date.now() - maxDisplayAge(item) || discovered > Date.now() + 300000) return;
     queued.add(item.id);
     queue.push(item);
-    queue.sort((a,b) => Number(b.kind==='warning') - Number(a.kind==='warning')
-      || (Number(b.priority) || 0) - (Number(a.priority) || 0)
-      || Date.parse(a.detected_at || a.published_at) - Date.parse(b.detected_at || b.published_at));
+    queue.sort(compareQueued);
   }
   function fromBase64(b64) {
     const raw = atob(b64);
@@ -440,9 +447,7 @@
             && Date.parse(x.detected_at || x.published_at) <= now+300000);
           const alreadyHandled = eligible.filter(x => !!seen[x.id]).length;
           const pending = eligible.length - alreadyHandled;
-          const firstPending = eligible.filter(x => !seen[x.id]).sort((a,b) =>
-            Number(b.kind === 'warning') - Number(a.kind === 'warning') ||
-            (Number(b.priority) || 0) - (Number(a.priority) || 0))[0];
+          const firstPending = eligible.filter(x => !seen[x.id]).sort(compareQueued)[0];
           const nextGap = captionGapMs(firstPending);
           const cooldownSeconds = firstPending ? Math.max(0, Math.ceil(
             (nextGap - (now-lastDisplayAt))/1000

@@ -1551,7 +1551,8 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
             if not published or published < current - timedelta(
                     minutes=settings.get("warning_max_age_minutes", 15)):
                 continue
-        if old.get("kind") == "politics" and not old.get("is_manual") and not ai_verified:
+        if (old.get("kind") == "politics" and not old.get("is_manual")
+                and not old.get("is_test") and not ai_verified):
             if not headline_priority(
                 original_title, block_negative=bool(settings["exclude_unfavorable_dem_news"])):
                 continue
