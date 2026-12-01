@@ -1,0 +1,45 @@
+name: Deploy existing PRISM Worker
+on:
+  push:
+    branches: [deploy-worker-20261201]
+    paths: ['.github/workflows/deploy-worker-once.yml']
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check deployment and credentials
+        id: check
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if curl --max-time 12 -fsS https://shindong-news-minute-trigger.kkireutv.workers.dev/health | jq -e '.version == "2026-12-01-live-aware-v2" and .youtube_oauth_configured == true' >/dev/null; then
+            echo 'needed=false' >> "$GITHUB_OUTPUT"
+            echo 'Expected Worker version already deployed.'
+          elif [ -n "$CF_TOKEN" ] && [ -n "$CF_ACCOUNT" ]; then
+            echo 'needed=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::error::Cloudflare deployment credentials not configured in GitHub Actions (CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID).'
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.needed == 'true'
+        with:
+          ref: e67e0ffbd290f865c6823d934ac27ded1e7abd35
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.needed == 'true'
+        with:
+          node-version: '22'
+      - name: Deploy tested existing Worker
+        if: steps.check.outputs.needed == 'true'
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 deploy --keep-vars
+      - name: Verify Worker version and OAuth configuration
+        run: |
+          curl --retry 3 --retry-delay 3 --max-time 15 -fsS https://shindong-news-minute-trigger.kkireutv.workers.dev/health | jq -e '.version == "2026-12-01-live-aware-v2" and .youtube_oauth_configured == true and .github_token_configured == true'
