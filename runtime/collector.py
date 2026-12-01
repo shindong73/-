@@ -24,7 +24,7 @@ from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 
-from ai_news import BREAKING_RE, VERSION as AI_REVIEW_VERSION
+from ai_news import BREAKING_RE, VERSION as AI_REVIEW_VERSION, breaking_caption, comparable_caption
 from live_gate import is_live
 
 ROOT = Path(__file__).resolve().parent
@@ -1432,7 +1432,31 @@ def persist_ai_reservation(state: dict) -> None:
     subprocess.run(["git", "push", "origin", "HEAD:refs/heads/main"], cwd=repo, check=True)
 
 
+def restyle_active_captions(items: list) -> list:
+    styled = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("review_engine") != AI_REVIEW_VERSION:
+            styled.append(item)
+            continue
+        previous = item.get("title") or ""
+        caption = breaking_caption(previous)
+        if not 8 <= len(caption) <= 90:
+            continue
+        if caption != previous and comparable_caption(caption) == comparable_caption(item.get("source_title") or ""):
+            continue
+        styled.append({**item, "title": caption} if caption != previous else item)
+    return styled
+
+
 def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) -> dict:
+    if mode == "restyle":
+        prev = read_json(OUT_PATH, {"items": []})
+        items = restyle_active_captions(prev["items"])
+        if items != prev["items"]:
+            prev["items"] = items
+            write_json(OUT_PATH, prev)
+            print("Updated the active AI caption style.")
+        return prev
     settings = read_json(CONFIG_PATH, {})
     defaults = {
         "exclude_unfavorable_dem_news": True,
@@ -1463,7 +1487,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
         and current - timedelta(days=7) <= date <= current + timedelta(minutes=5)
     ][-300:]
     recent: list[dict] = []
-    for old in prev.get("items", []):
+    for old in restyle_active_captions(prev.get("items", [])):
         if not isinstance(old, dict) or not old.get("id") or not old.get("title"):
             continue
         # Purge old USGS or automated quake entries from the active queue.
@@ -1776,7 +1800,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", default=os.getenv("ALERT_MODE", "live"),
-                        choices=["live", "manual", "test_politics", "test_earthquake"])
+                        choices=["live", "manual", "test_politics", "test_earthquake", "restyle"])
     parser.add_argument("--text", default=os.getenv("TEST_TEXT", ""))
     args = parser.parse_args()
     if args.mode == "live" and os.getenv("NEWS_AI_ENABLED") != "1":

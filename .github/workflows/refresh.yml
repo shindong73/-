@@ -92,7 +92,10 @@ jobs:
               git config user.name 'github-actions[bot]'
               git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
               mode=live; export NEWS_AI_ENABLED=1 ;;
-            deploy) python runtime/live_gate.py --probe; exit 0 ;;
+            deploy)
+              python runtime/live_gate.py --probe
+              python runtime/collector.py --mode restyle
+              exit 0 ;;
             live) echo 'No AI collection without live-aware dispatch'; exit 0 ;;
             *) echo 'Unknown task'; exit 1 ;;
           esac

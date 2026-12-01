@@ -7,6 +7,7 @@ from unittest.mock import patch
 import json
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from ai_news import review_candidates, LIMIT_MICRO_USD
+from collector import restyle_active_captions
 
 class TestAIReview(unittest.TestCase):
     def setUp(self):
@@ -26,6 +27,38 @@ class TestAIReview(unittest.TestCase):
         self.assertEqual(result[0]["review_engine"],"openai-v1")
         self.assertEqual(rejects,[])
         self.assertGreater(state["ai_budget_v1"]["reserved_micro_usd"],0)
+
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_model_output_uses_ticker_style(self):
+        for model_caption, expected in (
+                ("정부, 새 대책을 발표했습니다.", "정부, 새 대책을 발표"),
+                ("정부, 새 대책 공개 예정입니다.", "정부, 새 대책 공개 예정"),
+                ("정부, 새 대책 검토 중", "정부, 새 대책 검토 중"),
+                ("정부가 새 대책을 내놨습니다.", None),
+                ("상황 전해드립니다. 정부, 새 대책 공개", None),
+                ("정부가 새로운 국가 정책을 발표했습니다.", None)):
+            with self.subTest(model_caption=model_caption):
+                def reply(payload, key):
+                    self.assertIn("속보 자막 말투", payload["instructions"])
+                    response = self.reply(payload, key)
+                    output = response["output"][0]["content"][0]
+                    decisions = json.loads(output["text"])
+                    decisions["decisions"][0]["caption"] = model_caption
+                    output["text"] = json.dumps(decisions)
+                    return response
+
+                items, _, status = review_candidates([self.article], [], {}, {}, self.now, reply)
+                self.assertEqual(status, "ok")
+                self.assertEqual([x["title"] for x in items], [expected] if expected else [])
+
+    def test_active_restyle_preserves_manual_and_only_updates_ai_text(self):
+        active = {"id":"a", "review_engine":"openai-v1", "title":"소방 당국, 공장 화재 진화 중입니다.",
+                  "published_at":self.now.isoformat(), "source_title":"공장에 불…소방 당국이 불길 잡는 중"}
+        manual = {"id":"b", "is_manual":True, "title":"수동 송출 문구입니다."}
+        unsafe = {**active, "id":"c", "title":"화재 소식을 전해 드립니다."}
+        result = restyle_active_captions([active, manual, unsafe])
+        self.assertEqual(result, [{**active, "title":"소방 당국, 공장 화재 진화 중"}, manual])
+        self.assertTrue(active["title"].endswith("입니다."))
     @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
     def test_no_duplicate_call(self):
         result,_,status=review_candidates([self.article],[],{"a":"seen"},{},self.now,
