@@ -53,5 +53,13 @@
     "연합뉴스-46e5c3cdb97b185682e4e4a3": "2026-12-01T08:34:08Z",
     "MBC-983790cee17cd3f2da10d348": "2026-12-01T08:38:07Z",
     "MBC-be3360175459463c758bfa85": "2026-12-01T09:14:10Z"
+  },
+  "ai_budget_v1": {
+    "month": "2026-12",
+    "reserved_micro_usd": 1853,
+    "actual_micro_usd": 0,
+    "requests": 1,
+    "input_tokens": 0,
+    "output_tokens": 0
   }
 }
