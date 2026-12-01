@@ -95,3 +95,25 @@ try {
 } finally { globalThis.fetch=oldFetch; }
 console.log("Cron scheduled() and read-only health endpoint tests OK");
 
+
+const liveStatusUrl = "https://test.example.workers.dev/live-status";
+assert.equal((await worker.fetch(new Request(liveStatusUrl),env)).status,401);
+assert.equal((await worker.fetch(new Request(liveStatusUrl),{})).status,503);
+const beforeFetch=globalThis.fetch;
+try {
+  const liveEnv={...env,YOUTUBE_CLIENT_ID:"test-id",YOUTUBE_CLIENT_SECRET:"test-secret",YOUTUBE_REFRESH_TOKEN:"test-refresh"};
+  let liveNow=false;
+  globalThis.fetch=async(url)=>{
+    if(url.includes("oauth2.googleapis.com"))return {ok:true,json:async()=>({access_token:"test",expires_in:3600})};
+    if(url.includes("youtube/v3/liveBroadcasts"))return {ok:true,json:async()=>({items:liveNow?[{status:{lifeCycleStatus:"live"}}]:[]})};
+    throw Error("unexpected request");
+  };
+  const req=()=>new Request(liveStatusUrl,{headers:{Authorization:"Bearer "+hash}});
+  assert.deepEqual(await (await worker.fetch(req(),liveEnv)).json(),{live:false});
+  liveNow=true;
+  assert.deepEqual(await (await worker.fetch(req(),liveEnv)).json(),{live:true});
+  globalThis.fetch=async()=>{throw Error("network failure")};
+  const bad=await worker.fetch(req(),liveEnv);
+  assert.equal(bad.status,503);
+  assert.deepEqual(await bad.json(),{live:false});
+} finally {globalThis.fetch=beforeFetch;}

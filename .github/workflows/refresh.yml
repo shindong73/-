@@ -17,7 +17,7 @@ on:
       task:
         description: 'Select operation'
         required: true
-        default: 'manual'
+        default: 'live'
         type: choice
         options: [live, ai_live, manual, sample_a, sample_b]
       caption_text:
@@ -29,13 +29,12 @@ permissions:
   pages: write
   id-token: write
 concurrency:
-  # Minute dispatches may replace another pending collection run.
-  # Keep deployments in a distinct group so a later minute tick cannot
-  # cancel a queued push that must publish changed web/code assets.
-  group: refresh-renderer
+  # Serialize state updates including budget accounting.
+  group: refresh-renderer-${{ github.event_name == 'workflow_dispatch' && inputs.task == 'live' && 'legacy-noop' || 'state' }}
   cancel-in-progress: false
 jobs:
   update-and-deploy:
+    if: github.event_name == 'push' || (inputs.task != '' && inputs.task != 'live')
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -77,13 +76,19 @@ jobs:
         env:
           TASK: ${{ inputs.task || 'deploy' }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          LIVE_GATE_SECRET: ${{ secrets.VIEW_PASSPHRASE }}
           MANUAL_TEXT: ${{ inputs.caption_text || '' }}
         run: |
           case "$TASK" in
             sample_a) mode=test_politics ;;
             sample_b) mode=test_earthquake ;;
             manual) mode=manual ;;
-            ai_live) mode=live; export NEWS_AI_ENABLED=1 ;;
+            ai_live)
+              if ! python runtime/live_gate.py; then
+                echo 'Broadcast offline or unverifiable; no collection and no OpenAI request.'
+                exit 0
+              fi
+              mode=live; export NEWS_AI_ENABLED=1 ;;
             live|deploy) echo 'No AI collection without live-aware dispatch'; exit 0 ;;
             *) echo 'Unknown task'; exit 1 ;;
           esac

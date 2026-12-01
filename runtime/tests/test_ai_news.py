@@ -89,3 +89,11 @@ class TestAIReview(unittest.TestCase):
         stale={**article,"published_at":(self.now-timedelta(minutes=31)).isoformat()}
         result,_,status=review_candidates([stale],[],{}, {},self.now,reply)
         self.assertEqual(result,[])
+
+    @patch("live_gate.is_live",return_value=False)
+    @patch("ai_news.urlopen")
+    def test_real_model_request_blocked_offline(self, network, live):
+        from ai_news import call_model
+        with self.assertRaises(RuntimeError):
+            call_model({},"test")
+        network.assert_not_called()

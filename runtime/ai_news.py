@@ -19,6 +19,10 @@ SCHEMA = {"type":"object","additionalProperties":False,"required":["decisions"],
             "reason":{"type":"string"}}}}}}
 
 def call_model(payload, key):
+    # Never use a previously queued job as proof the channel is still live.
+    from live_gate import is_live
+    if not is_live():
+        raise RuntimeError("broadcast_not_confirmed_live")
     req = Request("https://api.openai.com/v1/responses",
                   data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                   headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"},

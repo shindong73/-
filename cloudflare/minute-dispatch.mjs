@@ -148,11 +148,21 @@ export default {
   async fetch(request, env) {
     if (!request?.url) return new Response("Not found", {status:404});
     const url = new URL(request.url);
+    if (request.method === "GET" && url.pathname === "/live-status") {
+      // Private fresh status check for the collector, including delayed jobs.
+      const secret = String(env?.CAPTION_LOG_SECRET || "");
+      if (secret.length < 32) return responseJson({live:false},503,"");
+      const expected = "Bearer " + await authDigest(secret);
+      if (request.headers.get("Authorization") !== expected)
+        return responseJson({live:false},401,"");
+      try { return responseJson({live:await isBroadcastLive(env)},200,""); }
+      catch (_) { return responseJson({live:false},503,""); }
+    }
     if (request.method === "GET" && url.pathname === "/health") {
       // Read-only diagnostics; this endpoint never triggers GitHub Actions.
       return new Response(JSON.stringify({
         service:"OBS News Cron Trigger",
-        version:"2026-12-01-live-aware-v1",
+        version:"2026-12-01-live-aware-v2",
         youtube_oauth_configured:!!(env?.YOUTUBE_CLIENT_ID && env?.YOUTUBE_CLIENT_SECRET && env?.YOUTUBE_REFRESH_TOKEN),
         worker_deployed:true,
         github_token_configured:!!String(env?.GITHUB_DISPATCH_TOKEN || "").trim(),
