@@ -308,8 +308,8 @@
   $('manual-open').addEventListener('click',async()=>{
     const title=$('manual-caption-text').value.trim().replace(/\s+/g,' ');
     const feedback=$('manual-feedback');
-    if(title.length<8 || title.length>120){
-      feedback.textContent='문구를 8~120자로 입력해 주세요.';
+    if(Array.from(title).length<1 || Array.from(title).length>200){
+      feedback.textContent='문구를 1~200자로 입력해 주세요.';
       return;
     }
     if(/\[\s*단독\s*\]|선\s*관\s*위|선거\s*관리\s*위원회|부정\s*선거|조국\s*혁신당|혁신당|북한|미사일/i.test(title)){

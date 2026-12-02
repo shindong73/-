@@ -209,6 +209,15 @@ class EditorialPolicyTests(unittest.TestCase):
             with self.subTest(headline=headline):
                 self.assertEqual(collector.headline_priority(headline),0)
 
+    def test_manual_accepts_short_and_long_operator_text_without_rewriting(self):
+        for title in ("공지", "- 안내", "가"*121, "가"*200):
+            with self.subTest(length=len(title)):
+                self.assertEqual(collector.make_manual(NOW,title)["title"],title)
+        for title in ("", "   ", "가"*201):
+            with self.subTest(length=len(title)):
+                with self.assertRaises(ValueError):
+                    collector.make_manual(NOW,title)
+
     def test_operator_manual_submission_persists_in_live_encrypted_feed(self):
         import tempfile
         root=Path(tempfile.mkdtemp())

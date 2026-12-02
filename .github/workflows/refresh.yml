@@ -22,7 +22,7 @@ on:
         type: choice
         options: [live, ai_live, manual, sample_a, sample_b]
       caption_text:
-        description: '수동 속보 내용 (manual 선택 시, 8~120자)'
+        description: '수동 속보 내용 (manual 선택 시 필수 입력, 1~200자)'
         required: false
         type: string
 permissions:
@@ -79,6 +79,7 @@ jobs:
       - name: Refresh runtime
         env:
           TASK: ${{ inputs.task || 'deploy' }}
+          MANUAL_TEXT: ${{ inputs.caption_text || '' }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           LIVE_GATE_SECRET: ${{ secrets.VIEW_PASSPHRASE }}
         run: |
@@ -99,8 +100,7 @@ jobs:
             *) echo 'Unknown task'; exit 1 ;;
           esac
           if [ "$mode" = manual ]; then
-            MANUAL_TEXT="$(jq -r '.inputs.caption_text // ""' "$GITHUB_EVENT_PATH")"
-            python runtime/collector.py --mode manual --text "$MANUAL_TEXT"
+            python runtime/collector.py --mode manual --text="$MANUAL_TEXT"
           else
             python runtime/collector.py --mode "$mode"
           fi

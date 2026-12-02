@@ -1430,8 +1430,10 @@ def make_manual(current: datetime, custom_text: str) -> dict:
     """Trusted GitHub workflow operator's own caption; not a publisher RSS."""
     import uuid
     title = re.sub(r"\s+", " ", str(custom_text or "")).strip()
-    if not 8 <= len(title) <= 120:
-        raise ValueError("Manual headline must contain 8 to 120 characters.")
+    if not title:
+        raise ValueError("수동 자막이 비어 있습니다. Run workflow의 caption_text에 문구를 입력하세요.")
+    if len(title) > 200:
+        raise ValueError("수동 자막은 200자 이내로 입력하세요.")
     if excluded_ticker_topic(title) or re.search(
             r"북한|미사일|탄도탄|발사체|ICBM|SLBM", title, re.I):
         raise ValueError("Manual headline matches a user-excluded topic.")
