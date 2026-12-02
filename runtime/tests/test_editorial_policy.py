@@ -165,11 +165,10 @@ class EditorialPolicyTests(unittest.TestCase):
                 self.assertFalse(collector.confirmed_presidential_minister_approval(title))
                 self.assertIsNone(collector.rewrite_presidential_minister_approval(title))
 
-    def test_mbc_and_yonhap_appointment_rss_after_default_age_window(self):
-        # MBC posted 14:21 KST and Yonhap 14:19 KST on Nov 29.
-        # Even at 15:53 KST, the freshly confirmed appointment should be
-        # accepted, without changing the usual news lifetime.
+    def test_mbc_and_yonhap_appointment_obey_same_30_minute_limit(self):
+        # Even confirmed appointments must now expire after 30 minutes.
         at = datetime(2026, 11, 29, 6, 53, tzinfo=timezone.utc)
+        fresh_at = datetime(2026, 11, 29, 5, 40, tzinfo=timezone.utc)
         cases = (
             ("MBC", "[속보] 이 대통령, 이용철 법무장관 임명안 재가‥공백 석 달여 만",
              "Sun, 29 Nov 2026 05:21:00 GMT",
@@ -188,11 +187,11 @@ class EditorialPolicyTests(unittest.TestCase):
             with self.subTest(source=source), patch.object(
                 collector, "get_url", return_value=raw.encode("utf-8")
             ):
-                selected = collector.fetch_rss(
-                    source, collector.NEWS_FEEDS[source], at,
-                    {"headline_max_age_minutes": 90,
-                     "exclude_unfavorable_dem_news": False}
-                )
+                settings = {"headline_max_age_minutes": 30,
+                            "exclude_unfavorable_dem_news": False}
+                stale = collector.fetch_rss(source, collector.NEWS_FEEDS[source], at, settings)
+                self.assertEqual(len(stale), 0)
+                selected = collector.fetch_rss(source, collector.NEWS_FEEDS[source], fresh_at, settings)
                 self.assertEqual(len(selected), 1)
                 self.assertEqual(selected[0]["priority"], 99)
                 self.assertEqual(selected[0]["title"], expected)
