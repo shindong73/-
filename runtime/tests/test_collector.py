@@ -46,6 +46,32 @@ class CollectorTests(unittest.TestCase):
             self.assertEqual(result["history"][0]["source_title"], articles[0]["source_title"])
             self.assertEqual(set(json.loads(state.read_text(encoding="utf-8"))["seen"]), {"0", "1"})
 
+    @patch.dict(os.environ, {"NEWS_AI_ENABLED": "1"})
+    def test_new_live_session_drops_previous_queue_and_prestart_news(self):
+        old = {"id":"old","kind":"politics","title":"정부, 주요 정책 발표",
+               "source_title":"정부가 주요 정책 발표","source":"KBS","priority":95,
+               "review_engine":"openai-v1","caption_ready":True,
+               "published_at":collector.iso(T-collector.timedelta(minutes=8)),
+               "detected_at":collector.iso(T-collector.timedelta(minutes=7))}
+        fresh = {**old, "id":"fresh","published_at":collector.iso(T)}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            state, out = root/"seen.json", root/"feed.json"
+            state.write_text('{"initialized":true,"seen":{}}',encoding="utf-8")
+            out.write_text(json.dumps({"items":[old],"history":[old],
+                "live_session_started_at":collector.iso(T-collector.timedelta(hours=1)),
+                "last_live_scan_at":collector.iso(T-collector.timedelta(minutes=5))}),encoding="utf-8")
+            with (patch.object(collector,"STORE_PATH",state), patch.object(collector,"OUT_PATH",out),
+                  patch.object(collector,"now_utc",return_value=T), patch.object(collector,"is_live",return_value=True),
+                  patch.object(collector,"fetch_rss",return_value=[]),
+                  patch("ai_news.review_candidates",return_value=([old,fresh],[],"ok")),
+                  patch.object(collector,"ai_same_story",return_value=False)):
+                result=collector.run("live")
+            self.assertEqual([x["id"] for x in result["items"]],["fresh"])
+            self.assertEqual(result["live_session_started_at"],collector.iso(T))
+            self.assertEqual(result["last_live_scan_at"],collector.iso(T))
+            self.assertTrue(any(x["id"]=="old" for x in result["history"] if "id" in x))
+
     def test_only_broadcaster_feeds(self):
         self.assertEqual(set(collector.NEWS_FEEDS), {'KBS', 'MBC', 'JTBC', '연합뉴스'})
         self.assertIn('yna.co.kr', '\n'.join(collector.NEWS_FEEDS.values()))

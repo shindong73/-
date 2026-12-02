@@ -10,8 +10,8 @@ const to = view.indexOf('  function fromBase64(b64) {', from);
 const readyFrom = view.indexOf('  function captionGapMs(item) {');
 const readyTo = view.indexOf('  let lastPayload',readyFrom);
 assert.ok(from > 0 && to > from && readyFrom > 0 && readyTo > readyFrom);
-assert.ok(view.includes('const MAX_AGE_MS = 50 * 60 * 1000;'),
-  'selected politics must remain available while the priority queue drains');
+assert.ok(view.includes('const MAX_AGE_MS = 30 * 60 * 1000;'),
+  'automatic politics must expire 30 minutes after publication');
 assert.ok(view.includes('const REGULAR_GAP_MS = 2 * 60 * 1000;'),
   'ordinary news should use a 2-minute gap');
 assert.ok(view.includes('const MAJOR_GAP_MS = 45 * 1000;'),
@@ -58,7 +58,7 @@ const context = {
   allowBroadcast(item) {return item.id !== 'rejected';}
 };
 const harness = `(() => {
-  const DISPLAY_MS = 40000, MAX_AGE_MS = 50 * 60000;
+  const DISPLAY_MS = 40000, MAX_AGE_MS = 30 * 60000;
   const WARNING_MAX_AGE_MS = 15 * 60000;
   const maxDisplayAge = item => item?.kind === 'warning' ? WARNING_MAX_AGE_MS : MAX_AGE_MS;
   const REGULAR_GAP_MS = 2 * 60000;
@@ -66,11 +66,12 @@ const harness = `(() => {
   const MAJOR_PRIORITY = 90;
   const LAST_DISPLAY_AT_KEY = 'view-last-news-display-v1';
   let lastDisplayAt = 0, active = false;
+  let lastLiveScanAt = Date.now(), liveSessionStartedAt = Date.now() - 60000;
   const seen = {}, queue = [], queued = new Set();
   function remember(id){seen[id] = Date.now();}
   ${view.slice(readyFrom,readyTo)}
   ${view.slice(from,to)}
-  return {offer,next,seen,queue,queued,canStartCaption,state:()=>({lastDisplayAt,active})};
+  return {offer,next,seen,queue,queued,canStartCaption,itemIsFresh,heartbeat:(at)=>{lastLiveScanAt=at;},session:(at)=>{liveSessionStartedAt=at;},state:()=>({lastDisplayAt,active})};
 })()`;
 const ticker = runInNewContext(harness, context);
 const article = (id,kind='politics',priority=90) => ({
@@ -79,6 +80,7 @@ const article = (id,kind='politics',priority=90) => ({
 });
 function advance(ms) {
   const limit=clock+ms;
+  ticker.heartbeat(limit);
   while (scheduled.some(x=>x.when <= limit)) {
     scheduled.sort((a,b)=>a.when-b.when);
     const next=scheduled.shift();
@@ -150,7 +152,7 @@ assert.deepEqual(records,['first','second','third','normal','warning-now'],
   'an urgent warning starts as soon as the prior caption closes');
 advance(40360);
 const oldWarning = {...article('expired-warning','warning',100),
-  detected_at:'2026-11-25T00:00:00Z'};
+  published_at:'2026-11-25T00:00:00Z', detected_at:'2026-11-25T00:00:00Z'};
 ticker.offer(oldWarning);
 assert.equal(ticker.queued.has('expired-warning'),false,
   'expired civil-defense warnings must never be reintroduced');
@@ -253,3 +255,13 @@ await updateClient.checkClientVersion();
 assert.equal(reloads,1,'apply future code updates when OBS is idle');
 
 console.log('OBS adaptive schedule, 40-second bar, crash-safe logs and version checks OK');
+
+// Fresh discovery must never revive an old publication or prior-session headline.
+const priorSession = {...article('prior-session'), published_at:new Date(clock-60000).toISOString()};
+ticker.session(clock);
+assert.equal(ticker.itemIsFresh(priorSession), false);
+const oldPublication = {...article('old-published'), published_at:new Date(clock-31*60000).toISOString()};
+assert.equal(ticker.itemIsFresh(oldPublication), false);
+ticker.heartbeat(clock-4*60000);
+assert.equal(ticker.itemIsFresh(article('offline')),false);
+assert.equal(ticker.itemIsFresh({...article('manual-offline'),is_manual:true}),true);

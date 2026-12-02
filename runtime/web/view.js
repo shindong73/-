@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const SCRIPT_VERSION = 'ai-live-news-20261202a';
+  const SCRIPT_VERSION = 'ai-live-news-20261202b';
   const DISPLAY_MS = 40000;
   // Smart start-to-start gap. High-impact national decisions should not
   // become stale during a fixed 12-minute wait. Never overlap 40s captions.
@@ -11,7 +11,7 @@
   const POLL_MS = 3000;
   // Keep validated headlines available while the priority queue drains.
   // Never replay a civil-defense warning outside its short 15-minute window.
-  const MAX_AGE_MS = 50 * 60 * 1000;
+  const MAX_AGE_MS = 30 * 60 * 1000;
   const WARNING_MAX_AGE_MS = 15 * 60 * 1000;
   const maxDisplayAge = item => item?.kind === 'warning' ? WARNING_MAX_AGE_MS : item?.kind === 'disaster' ? 30 * 60 * 1000 : MAX_AGE_MS;
   const frame = document.querySelector('#frame');
@@ -166,6 +166,7 @@
   function canStartCaption(item, now = Date.now()) {
     return now - lastDisplayAt >= captionGapMs(item);
   }
+  let lastLiveScanAt = NaN, liveSessionStartedAt = NaN;
   let lastPayload = '';
   let cryptoCache = {salt: null, key: null};
   try {
@@ -361,6 +362,14 @@
       }, 360);
     }, DISPLAY_MS);
   }
+  function itemIsFresh(item, now = Date.now()) {
+    const manual = item.is_manual || item.is_test;
+    const stamp = Date.parse(manual ? (item.detected_at || item.published_at) : item.published_at);
+    if (!Number.isFinite(stamp) || stamp < now - maxDisplayAge(item) || stamp > now + 300000) return false;
+    if (manual) return true;
+    if (!Number.isFinite(lastLiveScanAt) || lastLiveScanAt < now - 3 * 60000 || lastLiveScanAt > now + 300000) return false;
+    return item.kind === 'warning' || (Number.isFinite(liveSessionStartedAt) && stamp >= liveSessionStartedAt);
+  }
   function next() {
     if (active) return;
     // OBS keeps browser sources alive even when their scene or source is hidden
@@ -369,10 +378,8 @@
     if (window.obsstudio && document.visibilityState === 'hidden') return;
     while (queue.length) {
       const item = queue[0];
-      const discovered = Date.parse(item.kind === 'disaster' ? item.published_at : (item.detected_at || item.published_at));
-      // A large backlog must not play old news after its configured TTL.
-      if (!Number.isFinite(discovered) || discovered < Date.now() - maxDisplayAge(item) ||
-          discovered > Date.now() + 300000 || seen[item.id] || !allowBroadcast(item)) {
+      // Check the original publication and live-session heartbeat again before display.
+      if (!itemIsFresh(item) || seen[item.id] || !allowBroadcast(item)) {
         queue.shift();
         queued.delete(item.id);
         continue;
@@ -398,8 +405,7 @@
     if (!item || typeof item.id !== 'string' || typeof item.title !== 'string'
       || !item.id || !item.title || seen[item.id] || queued.has(item.id)) return;
     if (!['politics','earthquake','warning','disaster'].includes(item.kind)) return;
-    const discovered = Date.parse(item.kind === 'disaster' ? item.published_at : (item.detected_at || item.published_at));
-    if (!Number.isFinite(discovered) || discovered < Date.now() - maxDisplayAge(item) || discovered > Date.now() + 300000) return;
+    if (!itemIsFresh(item)) return;
     queued.add(item.id);
     queue.push(item);
     queue.sort(compareQueued);
@@ -437,14 +443,14 @@
         label.textContent = data.label;
         fitLabel();
         lastPayload = raw;
+        lastLiveScanAt = Date.parse(data.last_live_scan_at);
+        liveSessionStartedAt = Date.parse(data.live_session_started_at);
         if (DIAGNOSE) {
           const now = Date.now();
           const eligible = data.items.filter(x => x
             && typeof x.id === 'string'
             && allowBroadcast(x)
-            && Number.isFinite(Date.parse(x.detected_at || x.published_at))
-            && Date.parse(x.detected_at || x.published_at) >= now-maxDisplayAge(x)
-            && Date.parse(x.detected_at || x.published_at) <= now+300000);
+            && itemIsFresh(x, now));
           const alreadyHandled = eligible.filter(x => !!seen[x.id]).length;
           const pending = eligible.length - alreadyHandled;
           const firstPending = eligible.filter(x => !seen[x.id]).sort(compareQueued)[0];

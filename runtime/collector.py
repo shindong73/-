@@ -1333,13 +1333,8 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
                                item.findtext("{*}published") or item.findtext("{*}updated"))
         if published:
             ages_minutes.append(round((current - published).total_seconds()/60))
-        # An official ministerial appointment approval reported *today* can
-        # enter shortly after initial publication even if a rewrite fix or
-        # intermittent RSS delay pushed it beyond the ordinary 90-minute TTL.
-        # Other articles keep their configured age limit unchanged.
-        max_age = (max(settings["headline_max_age_minutes"], 180)
-                   if confirmed_presidential_minister_approval(title)
-                   else settings["headline_max_age_minutes"])
+        # All live AI headlines use the same original-publication freshness ceiling.
+        max_age = min(settings["headline_max_age_minutes"], 30) if ai_mode else settings["headline_max_age_minutes"]
         if not published or not (current - timedelta(minutes=max_age) <= published <= current + timedelta(minutes=5)):
             counters["stale"] += 1
             note_rejection(item, title, "기사 유효기간 초과")
@@ -1348,6 +1343,10 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
         # warning. Political headlines may use the longer general news TTL.
         if warning_title and published < current - timedelta(
                 minutes=settings.get("warning_max_age_minutes", 15)):
+            continue
+        session_floor = settings.get("_live_session_floor")
+        if ai_mode and not warning_title and session_floor and published < session_floor:
+            note_rejection(item, title, "이번 방송 시작 전 보도")
             continue
         counters["recent"] += 1
         link = (item.findtext("link") or "").strip()
@@ -1485,7 +1484,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
     settings = read_json(CONFIG_PATH, {})
     defaults = {
         "exclude_unfavorable_dem_news": True,
-        "headline_max_age_minutes": 90,
+        "headline_max_age_minutes": 30,
         "warning_max_age_minutes": 15,
         "active_window_minutes": 16,
         "max_news_per_run": 3,
@@ -1495,6 +1494,9 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
     if mode == "restyle":
         prev = read_json(OUT_PATH, {"items": []})
         items = restyle_active_captions(prev["items"], block_negative=block_negative)
+        # Migration: legacy automatic queues have no live-session identity.
+        if not prev.get("live_session_started_at"):
+            items = [x for x in items if x.get("is_manual") or x.get("is_test")]
         if items != prev["items"]:
             prev["items"] = items
             write_json(OUT_PATH, prev)
@@ -1510,6 +1512,17 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
     for obsolete in ("ai_provider", "ai_next_attempt_at", "ai_last_http_status"):
         state.pop(obsolete, None)
     prev = read_json(OUT_PATH, {"items": []})
+    # A gap in authenticated live scans indicates a new session (or an
+    # interruption). Fail conservatively; never reuse an interrupted queue.
+    last_live_scan = parse_date(prev.get("last_live_scan_at"))
+    live_session_start = parse_date(prev.get("live_session_started_at"))
+    new_live_session = ai_mode and (not last_live_scan or not live_session_start
+        or current - last_live_scan > timedelta(minutes=3)
+        or last_live_scan > current + timedelta(seconds=30))
+    if new_live_session:
+        live_session_start = parse_date(iso(current))
+    if ai_mode:
+        settings["_live_session_floor"] = live_session_start
     # Cross-broadcaster story history lives only inside the encrypted payload.
     old_history = prev.get("history", [])
     if not isinstance(old_history, list):
@@ -1524,6 +1537,12 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
     for old in restyle_active_captions(prev.get("items", []), block_negative=block_negative and ai_mode):
         if not isinstance(old, dict) or not old.get("id") or not old.get("title"):
             continue
+        if ai_mode and not old.get("is_manual") and not old.get("is_test"):
+            published = parse_date(old.get("published_at"))
+            if (new_live_session or not published or
+                    published < current - timedelta(minutes=15 if old.get("kind") == "warning" else 30)
+                    or (old.get("kind") != "warning" and live_session_start and published < live_session_start)):
+                continue
         # Purge old USGS or automated quake entries from the active queue.
         # Their historical audit records stay untouched.
         if (str(old.get("source", "")).strip().upper() == "USGS"
@@ -1660,6 +1679,17 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
             if item["id"] in seen:
                 continue
             original_title = item.get("source_title") or item["title"]
+            if ai_mode:
+                published = parse_date(item.get("published_at"))
+                warning = item["kind"] == "warning"
+                if (not published or published < current - timedelta(minutes=15 if warning else 30)
+                        or published > current + timedelta(minutes=5)
+                        or (not warning and live_session_start and published < live_session_start)):
+                    seen[item["id"]] = iso(current)
+                    rejected_now.append({"id":item["id"], "source":item["source"], "title":original_title,
+                        "published_at":item["published_at"], "first_seen_at":iso(current),
+                        "reason":"기사 유효기간 초과 또는 이번 방송 시작 전 보도"})
+                    continue
             ai_verified = item.get("review_engine") == AI_REVIEW_VERSION
             if ai_mode and block_negative and excluded_automatic_politics(item):
                 seen[item["id"]] = iso(current)
@@ -1793,6 +1823,8 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
         "update_interval_minutes": 1,
         "display_seconds": 40,
         "items": active,
+        "live_session_started_at": iso(live_session_start) if ai_mode and live_session_start else prev.get("live_session_started_at"),
+        "last_live_scan_at": iso(now_utc()) if ai_mode and news_source_successes > 0 else prev.get("last_live_scan_at"),
         "history": history[-300:],
         "delivery_log": delivery_log,
         "rejection_log": rejection_log,
@@ -1824,6 +1856,8 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
         "notice": "선별 송출 서비스이며 전체 속보 목록이나 공적 경보 시스템이 아닙니다.",
     }
     if (active != old_items or output["history"] != old_history or
+            output["live_session_started_at"] != prev.get("live_session_started_at") or
+            output["last_live_scan_at"] != prev.get("last_live_scan_at") or
             delivery_log != previous_log or rejection_log != old_rejections
             or output["last_scan_at"] != prev.get("last_scan_at")
             or output["selection_diagnostics"] != prev.get("selection_diagnostics")

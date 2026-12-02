@@ -56,6 +56,8 @@ if (command === 'restore') {
       ? data.selection_diagnostics:{},
     generated_at:typeof data.generated_at==='string'?data.generated_at:null,
     last_scan_at:typeof data.last_scan_at==='string'?data.last_scan_at:null,
+    live_session_started_at:typeof data.live_session_started_at==='string'?data.live_session_started_at:null,
+    last_live_scan_at:typeof data.last_live_scan_at==='string'?data.last_live_scan_at:null,
     last_news_source_success_at:typeof data.last_news_source_success_at==='string'?data.last_news_source_success_at:null,
     last_check_errors:Array.isArray(data.last_check_errors)?data.last_check_errors:[]
   }) + '\n');
@@ -74,6 +76,8 @@ if (command === 'restore') {
       ? current.selection_diagnostics:{},
     generated_at:typeof current.generated_at==='string'?current.generated_at:null,
     last_scan_at:typeof current.last_scan_at==='string'?current.last_scan_at:null,
+    live_session_started_at:typeof current.live_session_started_at==='string'?current.live_session_started_at:null,
+    last_live_scan_at:typeof current.last_live_scan_at==='string'?current.last_live_scan_at:null,
     last_news_source_success_at:typeof current.last_news_source_success_at==='string'?current.last_news_source_success_at:null,
     last_check_errors:Array.isArray(current.last_check_errors)?current.last_check_errors:[]
   });
