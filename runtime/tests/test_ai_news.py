@@ -201,6 +201,29 @@ class TestAIReview(unittest.TestCase):
                 self.assertEqual(result,[])
                 self.assertIn("국가적 재난 기준", rejects[0]["reason"])
 
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_near_verbatim_titles_are_rejected(self):
+        article = {**self.article, "source_title":"국회가 내년도 국가 예산안을 본회의에서 최종 가결"}
+        for caption, accepted in (
+                ("국회, 내년도 국가 예산안을 본회의에서 최종 가결", False),
+                ("국회가 내년도 국가 예산안을 본회의에서 최종 통과", False),
+                ("내년도 국가 예산안, 국회 본회의 통과", True)):
+            with self.subTest(caption=caption):
+                def reply(payload,key):
+                    self.assertIn("독립적인 방송 자막", payload["instructions"])
+                    response = self.reply(payload,key)
+                    response["output"][0]["content"][0]["text"] = json.dumps({"decisions":[
+                        {"id":"a","selected":True,"caption":caption,"priority":95,"reason":"확정"}]})
+                    return response
+                items, rejected, status = review_candidates([article],[],{}, {},self.now,reply)
+                self.assertEqual(status,"ok")
+                self.assertEqual(bool(items),accepted)
+                if not accepted:
+                    self.assertIn("유사", rejected[0]["reason"])
+        queued = {**article, "review_engine":"openai-v1",
+                  "title":"국회, 내년도 국가 예산안을 본회의에서 최종 가결"}
+        self.assertEqual(restyle_active_captions([queued]), [])
+
     def test_road_emergency_threshold(self):
         from ai_news import routine_road_incident
         self.assertTrue(routine_road_incident("고속도로 추돌 사고로 2명 사망"))

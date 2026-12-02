@@ -24,7 +24,7 @@ from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 
-from ai_news import BREAKING_RE, VERSION as AI_REVIEW_VERSION, breaking_caption, comparable_caption
+from ai_news import BREAKING_RE, VERSION as AI_REVIEW_VERSION, breaking_caption, comparable_caption, too_similar_caption
 from live_gate import is_live
 
 ROOT = Path(__file__).resolve().parent
@@ -1476,7 +1476,7 @@ def restyle_active_captions(items: list, *, block_negative: bool = True) -> list
         caption = breaking_caption(previous)
         if not 8 <= len(caption) <= 90:
             continue
-        if caption != previous and comparable_caption(caption) == comparable_caption(item.get("source_title") or ""):
+        if not (item.get("is_manual") or item.get("is_test") or item.get("kind") == "warning") and too_similar_caption(caption, item.get("source_title") or ""):
             continue
         styled.append({**item, "title": caption} if caption != previous else item)
     return styled

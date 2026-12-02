@@ -3,6 +3,7 @@ import json
 import math
 import os
 import re
+from difflib import SequenceMatcher
 from datetime import datetime, timedelta
 from urllib.request import Request, urlopen
 
@@ -89,6 +90,18 @@ def comparable_caption(value):
     return re.sub(r"[\W_]", "", BREAKING_RE.sub("", value, count=1))
 
 
+def too_similar_caption(caption, original):
+    """Reject near-verbatim headlines; this is not a legal copyright test."""
+    rewritten, source = comparable_caption(caption), comparable_caption(original)
+    if not rewritten or not source or rewritten == source:
+        return True
+    matcher = SequenceMatcher(None, rewritten, source, autojunk=False)
+    if min(len(rewritten), len(source)) >= 10 and matcher.ratio() >= 0.90:
+        return True
+    longest = matcher.find_longest_match(0, len(rewritten), 0, len(source)).size
+    return longest >= 20 and longest / len(rewritten) >= 0.85
+
+
 def breaking_caption(value):
     """Use short ticker phrasing. Only shorten endings with a clear equivalent."""
     caption = " ".join(value.split()).removesuffix(".").rstrip()
@@ -139,7 +152,12 @@ def review_candidates(news, history, seen, state, current, request=call_model, *
         "뉴스 앵커 낭독체를 쓰지 않는다. 주체와 핵심 조치를 남기고 명사형이나 짧은 자막형으로 끝낸다. "
         "종결형 ‘했습니다’, ‘됐습니다’, ‘입니다’, ‘합니다’, ‘했다’, ‘됐다’와 문장 끝 마침표를 쓰지 않는다. "
         "형식 예시: ‘정부, 새 대책 발표’, ‘소방 당국, 공장 화재 진화 중’, ‘주민 긴급 대피령 발령’. "
-        "예시는 기사 내용이 아니다. 출처의 부정, 추정, 검토, 예정, 인용 주체는 생략하지 않는다."
+        "예시는 기사 내용이 아니다. 출처의 부정, 추정, 검토, 예정, 인용 주체는 생략하지 않는다. "
+        "저작권 위험을 줄이기 위해 원문 제목의 표현과 문장 구조를 복제하지 말고, 주체·행동·결과·수치의 핵심 사실을 먼저 추출한 뒤 독립적인 방송 자막으로 다시 구성한다. "
+        "속보 표시 삭제, 띄어쓰기·구두점·조사·어미만 변경, 단어 한두 개 교체, 원문 일부를 그대로 잘라 쓰는 방식은 금지한다. "
+        "가능하면 정보 배열을 바꾸거나 새로운 문장 구조로 압축하되 고유명사, 공식 명칭, 필수 법률·안전 용어와 수치는 정확히 유지한다. "
+        "직접 인용은 사실을 왜곡하지 않는 간접 전달로 전환하고 발언 주체를 유지한다. 확정과 검토를 혼동하거나 자극적인 표현을 추가하지 않는다. "
+        "사실을 유지하면서 독립적인 표현으로 작성할 수 없다면 해당 기사를 제외한다."
     )
     instructions = INSTRUCTIONS + caption_style
     if block_negative:
@@ -191,7 +209,7 @@ def review_candidates(news, history, seen, state, current, request=call_model, *
         valid = (d.get("selected") is True and priority in (80,90,95,110)
                  and (not disaster or disaster_fresh)
                  and not routine_road_incident(original)
-                 and 8 <= len(caption) <= 90 and comparable_caption(caption) != comparable_caption(original)
+                 and 8 <= len(caption) <= 90 and not too_similar_caption(caption, original)
                  and caption_numbers <= source_numbers
                  and casualty_scales(caption) <= casualty_scales(original)
                  and (not EVACUATION_ORDER.search(caption) or EVACUATION_ORDER.search(original))
@@ -207,7 +225,8 @@ def review_candidates(news, history, seen, state, current, request=call_model, *
                 "published_at":x["published_at"],"first_seen_at":current.isoformat(),
                 "reason":str(d.get("reason","AI 선정 기준 미충족"))[:100] if not d.get("selected")
                          else ("일반 교통사고: 국가적 재난 기준 미충족" if routine_road_incident(original)
-                               else "AI 자막 형식 검증 실패")})
+                               else ("기사 제목과 표현이 지나치게 유사하여 제외" if caption and too_similar_caption(caption, original)
+                                     else "AI 자막 형식 검증 실패"))})
     selected.sort(key=lambda x:(x["priority"],x["published_at"]),reverse=True)
     # Overflow stays unconsumed, allowing a subsequent minute to reconsider it.
     return warnings + selected[:3], rejections, "ok"
