@@ -8,7 +8,7 @@ const view = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'w
 const from = view.indexOf('  function show(item) {');
 const to = view.indexOf('  function fromBase64(b64) {', from);
 const readyFrom = view.indexOf('  function captionGapMs(item) {');
-const readyTo = view.indexOf('  let lastPayload',readyFrom);
+const readyTo = view.indexOf('  let lastLiveScanAt',readyFrom);
 assert.ok(from > 0 && to > from && readyFrom > 0 && readyTo > readyFrom);
 assert.ok(view.includes('const MAX_AGE_MS = 30 * 60 * 1000;'),
   'automatic politics must expire 30 minutes after publication');
