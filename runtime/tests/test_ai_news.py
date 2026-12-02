@@ -63,7 +63,7 @@ class TestAIReview(unittest.TestCase):
     def test_editorial_exceptions_require_confirmed_source_evidence(self):
         blocked = (
             "이재명 대통령 국정 지지율 급락", "진보 진영 후보 선거 패배", "민주당 공천 특혜 의혹 수사 착수",
-            "반명계 인사, 이재명 대통령 강하게 비판", "최민희 당원권 정지 확정 요구",
+            "반명계 인사, 이재명 대통령 강하게 비판", "최민희 당원권 정지 확정 요구", "친명계 의원 기소", "친이재명 인사 구속", "진보 인사 비리 의혹",
             "최민희 당원권 정지 미확정",
         )
         allowed = (
