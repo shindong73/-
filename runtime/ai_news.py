@@ -31,6 +31,21 @@ SENTENCE_ENDING = re.compile(
     r"됐다|되었다|된다|이다|였다|이었다|있다|없다|밝혔다|나섰다|전했다|말했다)$"
 )
 POLITE_SENTENCE = re.compile(r"(?:니다|세요|해요|예요)(?=[.!?…]+\s)")
+# Explicitly excluded themes are blocked before spending API tokens and after rewriting.
+LIGHT_BROADCAST_BAN = re.compile(r"사망(?!률)|숨\s*(?:져|졌|지다|진|지고|질)|목숨을\s*잃|생명을\s*잃|숨을\s*거두|별세|부고|타계|영면|운명하|자살|극단적\s*선택|스스로\s*(?:목숨|생명)|참사|희생자|유가족|장례식|장례\s*절차|추모(?:식|제|비|관|행사|공간|행렬|기간|집회|공원|하|했|의)|살인(?!적)|살해|성폭력|성폭행|성추행|강간|납치|흉기\s*(?:난동|공격)|(?:아동|노인|장애인|동물)\s*학대|학대\s*(?:사건|피해|혐의)|암\s*투병|투병\s*(?:중|끝|생활)|위독|중환자|중상(?:자|을|으로|입|환자)|실종자|실종\s*(?:신고|수색|사건)|전사자|인명\s*피해|인명피해|사상자|사상\s*(?:\d|수십|수백)|[0-9,]+\s*명\s*사상")
+LIGHT_BROADCAST_REASON = "방송 분위기 부적합: 사망·비극적 사건 등 송출 제외"
+
+def unsuitable_broadcast_title(value):
+    return bool(LIGHT_BROADCAST_BAN.search(str(value or "")))
+
+def unsuitable_automatic_item(item):
+    if item.get("is_manual") or item.get("is_test"):
+        return False
+    return unsuitable_broadcast_title(item.get("source_title")) or unsuitable_broadcast_title(item.get("title"))
+
+LIGHT_BROADCAST_POLICY = """
+최우선 편집 제한: 웃고 떠드는 가벼운 생방송이므로 사망·별세·부고·자살 및 자살 시도·참사·추모·장례·유가족·살인·성폭력·납치·흉기 난동·학대·심각한 인명 피해·중상·투병·위독·실종 수색·전쟁 희생·비극적인 개인사·잔혹한 범죄 등 무겁고 비극적인 사건 중심의 보도는 중요도와 관계없이 모든 우선순위에서 제외한다. 완곡한 표현, 동의어, 간접적 암시로 같은 사건을 보도하는 경우도 의미를 판단해 제외한다. 금지된 사건을 다른 제목으로 바꾸거나 피해 내용을 삭제해 우회 송출하지 않는다. 다만 그 자체가 독립적인 현재 공공안전 정보인 공식 위급재난문자, 긴급 대피명령, 국가재난사태 선포, 광역 정전·통신 장애, 경계경보 발령·해제는 금지 주제가 원문이나 자막에 포함되지 않는 경우에만 기존 긴급성 기준에 따라 허용한다. 일상적인 사고 또는 비극 자체는 예외가 아니다. 이 제한은 앞선 다른 뉴스 선정 규칙보다 우선한다. 금지 주제와 관련된 기사인지 확실하지 않으면 송출하지 않는다.
+"""
 EDITORIAL_SCOPE = (
     "\n이 채널의 편집 기준으로 민주당·이재명 대통령·친이재명(친명계) 인사 및 진보 정치권에 불리한 정치 기사(비위, 비판, "
     "수사·판결, 지지율 하락, 선거·표결 패배 등)는 제외한다. 불리한 사실을 빼거나 완곡하게 바꿔 대신 송출하지 않는다. "
@@ -115,7 +130,21 @@ def breaking_caption(value):
 def review_candidates(news, history, seen, state, current, request=call_model, *, persist_reservation=None,
                       block_negative=True):
     """Return approved candidates, audit rejections, and status. No AI fallback."""
-    warnings = [x for x in news if x["kind"] == "warning"]
+    warnings = []
+    blocked = []
+    blocked_ids = set()
+    for x in news:
+        if x["id"] in seen:
+            continue
+        if unsuitable_automatic_item(x):
+            if x["id"] not in blocked_ids:
+                blocked_ids.add(x["id"])
+                seen[x["id"]] = current.isoformat()
+                blocked.append({"id":x["id"],"source":x["source"],"title":x.get("source_title") or x["title"],
+                    "published_at":x["published_at"],"first_seen_at":current.isoformat(),
+                    "reason": "일반 교통사고: 국가적 재난 기준 미충족" if routine_road_incident(x.get("source_title") or x["title"]) else LIGHT_BROADCAST_REASON})
+        elif x["kind"] == "warning":
+            warnings.append(x)
     raw = {}
     for x in news:
         if x["kind"] == "politics" and x["id"] not in seen:
@@ -127,10 +156,10 @@ def review_candidates(news, history, seen, state, current, request=call_model, *
     reserved_ids = {x["id"] for x in urgent}
     batch = (urgent + [x for x in ranked if x["id"] not in reserved_ids])[:BATCH]
     if not batch:
-        return warnings, [], "idle"
+        return warnings, blocked, "idle"
     key = os.getenv("OPENAI_API_KEY", "").strip()
     if not key:
-        return warnings, [], "missing_key"
+        return warnings, blocked, "missing_key"
     month = (current + timedelta(hours=9)).strftime("%Y-%m")
     budget = state.get("ai_budget_v1", {})
     if budget.get("month") != month:
@@ -138,7 +167,7 @@ def review_candidates(news, history, seen, state, current, request=call_model, *
                   "requests":0, "input_tokens":0, "output_tokens":0}
     state["ai_budget_v1"] = budget
     if budget.get("retry_after", "") > current.isoformat():
-        return warnings, [], "backoff"
+        return warnings, blocked, "backoff"
     candidates = [{"id":x["id"],"headline":x["source_title"][:350],
                    "published_at":x["published_at"],"source":x["source"],
                    "disaster_discovery":bool(x.get("disaster_discovery"))} for x in batch]
@@ -159,7 +188,7 @@ def review_candidates(news, history, seen, state, current, request=call_model, *
         "직접 인용은 사실을 왜곡하지 않는 간접 전달로 전환하고 발언 주체를 유지한다. 확정과 검토를 혼동하거나 자극적인 표현을 추가하지 않는다. "
         "사실을 유지하면서 독립적인 표현으로 작성할 수 없다면 해당 기사를 제외한다."
     )
-    instructions = INSTRUCTIONS + caption_style
+    instructions = INSTRUCTIONS + caption_style + LIGHT_BROADCAST_POLICY
     if block_negative:
         instructions += EDITORIAL_SCOPE
     payload = {"model":MODEL,"instructions":instructions,"input":content,"service_tier":"default",
@@ -172,7 +201,7 @@ def review_candidates(news, history, seen, state, current, request=call_model, *
     reserve = math.ceil((len(json.dumps(payload,ensure_ascii=False).encode("utf-8"))+2048)
                         * INPUT_MICRO_USD_PER_TOKEN + MAX_OUTPUT*OUTPUT_MICRO_USD_PER_TOKEN)
     if int(budget["reserved_micro_usd"]) + reserve > LIMIT_MICRO_USD:
-        return warnings, [], "monthly_budget_reached"
+        return warnings, blocked, "monthly_budget_reached"
     budget["reserved_micro_usd"] += reserve
     budget["requests"] += 1
     if persist_reservation is not None:
@@ -190,9 +219,9 @@ def review_candidates(news, history, seen, state, current, request=call_model, *
         decisions = parse_response(response, [x["id"] for x in batch])
     except Exception:
         budget["retry_after"] = (current + timedelta(minutes=5)).isoformat()
-        return warnings, [], "request_failed"
+        return warnings, blocked, "request_failed"
     budget.pop("retry_after",None)
-    selected, rejections = [], []
+    selected, rejections = [], blocked
     for x in batch:
         d = decisions[x["id"]]
         caption = breaking_caption(str(d.get("caption", "")))
@@ -209,6 +238,8 @@ def review_candidates(news, history, seen, state, current, request=call_model, *
         valid = (d.get("selected") is True and priority in (80,90,95,110)
                  and (not disaster or disaster_fresh)
                  and not routine_road_incident(original)
+                 and not unsuitable_broadcast_title(original)
+                 and not unsuitable_broadcast_title(caption)
                  and 8 <= len(caption) <= 90 and not too_similar_caption(caption, original)
                  and caption_numbers <= source_numbers
                  and casualty_scales(caption) <= casualty_scales(original)
@@ -224,7 +255,8 @@ def review_candidates(news, history, seen, state, current, request=call_model, *
             rejections.append({"id":x["id"],"source":x["source"],"title":x["source_title"],
                 "published_at":x["published_at"],"first_seen_at":current.isoformat(),
                 "reason":str(d.get("reason","AI 선정 기준 미충족"))[:100] if not d.get("selected")
-                         else ("일반 교통사고: 국가적 재난 기준 미충족" if routine_road_incident(original)
+                         else (LIGHT_BROADCAST_REASON if unsuitable_broadcast_title(caption) or unsuitable_broadcast_title(original)
+                               else "일반 교통사고: 국가적 재난 기준 미충족" if routine_road_incident(original)
                                else ("기사 제목과 표현이 지나치게 유사하여 제외" if caption and too_similar_caption(caption, original)
                                      else "AI 자막 형식 검증 실패"))})
     selected.sort(key=lambda x:(x["priority"],x["published_at"]),reverse=True)

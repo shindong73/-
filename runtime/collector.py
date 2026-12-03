@@ -25,6 +25,7 @@ from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 
 from ai_news import BREAKING_RE, VERSION as AI_REVIEW_VERSION, breaking_caption, comparable_caption, too_similar_caption
+from ai_news import unsuitable_automatic_item, LIGHT_BROADCAST_REASON
 from live_gate import is_live
 
 ROOT = Path(__file__).resolve().parent
@@ -1467,6 +1468,8 @@ def persist_ai_reservation(state: dict) -> None:
 def restyle_active_captions(items: list, *, block_negative: bool = True) -> list:
     styled = []
     for item in items:
+        if isinstance(item, dict) and unsuitable_automatic_item(item):
+            continue
         if isinstance(item, dict) and block_negative and excluded_automatic_politics(item):
             continue
         if not isinstance(item, dict) or item.get("review_engine") != AI_REVIEW_VERSION:
@@ -1681,6 +1684,11 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
             if item["id"] in seen:
                 continue
             original_title = item.get("source_title") or item["title"]
+            if unsuitable_automatic_item(item):
+                seen[item["id"]] = iso(current)
+                rejected_now.append({"id":item["id"], "source":item["source"], "title":original_title,
+                    "published_at":item["published_at"], "first_seen_at":iso(current), "reason":LIGHT_BROADCAST_REASON})
+                continue
             if ai_mode:
                 published = parse_date(item.get("published_at"))
                 warning = item["kind"] == "warning"
@@ -1757,7 +1765,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
     # Unique rejected-source articles, encrypted just like selected/displayed
     # captions. A title accepted through another RSS route is not "dropped".
     accepted_titles = {(item.get("source"), item.get("source_title")) for item in news
-                       if not (ai_mode and block_negative and excluded_automatic_politics(item))}
+                       if not unsuitable_automatic_item(item) and not (ai_mode and block_negative and excluded_automatic_politics(item))}
     merged_rejections: dict[str, dict] = {}
     for entry in [*old_rejections, *rejected_now]:
         if (not isinstance(entry, dict) or not entry.get("id")

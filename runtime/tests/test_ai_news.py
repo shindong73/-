@@ -196,10 +196,16 @@ class TestAIReview(unittest.TestCase):
                         {"id":"a","selected":True,"caption":"영동고속도로 역주행으로 2명 사망",
                          "priority":priority,"reason":"긴급"}]})
                     return response
-                result, rejects, status = review_candidates([article], [], {}, {}, self.now, reply)
-                self.assertEqual(status,"ok")
+                result, rejects, status = review_candidates([article], [], {}, {}, self.now,
+                    lambda *_: self.fail("fatal crash must be blocked before API"))
+                self.assertEqual(status,"idle")
                 self.assertEqual(result,[])
                 self.assertIn("국가적 재난 기준", rejects[0]["reason"])
+                nonfatal = {**article, "source_title":"영동고속도로 역주행 사고로 차량 파손"}
+                result, rejects, status = review_candidates([nonfatal], [], {}, {}, self.now, reply)
+                self.assertEqual(status,"ok")
+                self.assertEqual(result,[])
+                self.assertTrue(rejects)
 
     @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
     def test_near_verbatim_titles_are_rejected(self):
@@ -231,3 +237,38 @@ class TestAIReview(unittest.TestCase):
         self.assertFalse(routine_road_incident("터널 사고로 주민 긴급 대피령 발령"))
         self.assertFalse(routine_road_incident("정부, 새 교통 정책 발표"))
 
+
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_light_broadcast_tragedies_blocked_before_api(self):
+        for title in ("원로 정치인 별세", "배우, 극단적 선택 시도", "화재로 주민 숨져",
+                      "대형 참사 관련 유가족 기자회견", "아동 학대 혐의",
+                      "국가재난사태 선포…주민 사망", "실종자 수색 착수", "유명인 암 투병"):
+            with self.subTest(title=title):
+                item={**self.article,"source_title":title}
+                seen={}
+                result,rejected,status=review_candidates([item],[],seen,{},self.now,
+                    lambda *_:self.fail("tragedy must not consume API"))
+                self.assertEqual(status,"idle")
+                self.assertEqual(result,[])
+                self.assertIn("방송 분위기 부적합",rejected[0]["reason"])
+                self.assertIn(item["id"],seen)
+                self.assertEqual(restyle_active_captions([{**item,"review_engine":"openai-v1"}]),[])
+
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_light_broadcast_checks_model_output_and_keeps_safety_alerts(self):
+        def reply(payload,key):
+            self.assertIn("최우선 편집 제한",payload["instructions"])
+            response=self.reply(payload,key)
+            response["output"][0]["content"][0]["text"]=json.dumps({"decisions":[
+                {"id":"a","selected":True,"caption":"소방 당국, 주민 긴급 대피령 발령","priority":110,"reason":"안전"}]})
+            return response
+        item={**self.article,"source_title":"산불 확산에 당국, 인근 주민에게 대피령 발령"}
+        result,_,status=review_candidates([item],[],{}, {},self.now,reply)
+        self.assertEqual(status,"ok")
+        self.assertEqual(result[0]["kind"],"disaster")
+        def bad(payload,key):
+            response=self.reply(payload,key)
+            response["output"][0]["content"][0]["text"]=json.dumps({"decisions":[
+                {"id":"a","selected":True,"caption":"국무위원 별세 소식 발표","priority":95,"reason":"속보"}]})
+            return response
+        self.assertEqual(review_candidates([self.article],[],{}, {},self.now,bad)[0],[])
