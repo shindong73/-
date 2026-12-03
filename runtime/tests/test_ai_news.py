@@ -196,10 +196,16 @@ class TestAIReview(unittest.TestCase):
                         {"id":"a","selected":True,"caption":"영동고속도로 역주행으로 2명 사망",
                          "priority":priority,"reason":"긴급"}]})
                     return response
-                result, rejects, status = review_candidates([article], [], {}, {}, self.now, reply)
-                self.assertEqual(status,"ok")
+                result, rejects, status = review_candidates([article], [], {}, {}, self.now,
+                    lambda *_: self.fail("fatal crash must be blocked before API"))
+                self.assertEqual(status,"idle")
                 self.assertEqual(result,[])
                 self.assertIn("국가적 재난 기준", rejects[0]["reason"])
+                nonfatal = {**article, "source_title":"영동고속도로 역주행 사고로 차량 파손"}
+                result, rejects, status = review_candidates([nonfatal], [], {}, {}, self.now, reply)
+                self.assertEqual(status,"ok")
+                self.assertEqual(result,[])
+                self.assertTrue(rejects)
 
     @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
     def test_near_verbatim_titles_are_rejected(self):
