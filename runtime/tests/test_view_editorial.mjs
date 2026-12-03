@@ -280,3 +280,9 @@ assert.equal(allowed(disasterApproved),true);
 assert.equal(allowed({...disasterApproved,priority:90}),false);
 assert.equal(allowed({...disasterApproved,kind:"politics"}),false);
 assert.equal(allowed({...disasterApproved,source:"USGS"}),false);
+
+const tragicFixture = {...aiApproved,source_title:"국가 원로 정치인 별세",title:"정치권, 원로 관련 소식 발표"};
+assert.equal(allowed(tragicFixture),false);
+assert.equal(allowed({...aiApproved,title:"원로 정치인 별세 소식 발표"}),false);
+assert.equal(allowed({...disasterApproved,source_title:"대형 화재로 주민 사망",title:"대형 화재, 소방 대응 중"}),false);
+assert.equal(allowed({...disasterApproved,source_title:"산불 확산에 당국, 인근 주민에게 대피령 발령",title:"소방 당국, 주민 긴급 대피령 발령"}),true);
