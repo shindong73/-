@@ -286,3 +286,6 @@ assert.equal(allowed(tragicFixture),false);
 assert.equal(allowed({...aiApproved,title:"원로 정치인 별세 소식 발표"}),false);
 assert.equal(allowed({...disasterApproved,source_title:"대형 화재로 주민 사망",title:"대형 화재, 소방 대응 중"}),false);
 assert.equal(allowed({...disasterApproved,source_title:"산불 확산에 당국, 인근 주민에게 대피령 발령",title:"소방 당국, 주민 긴급 대피령 발령"}),true);
+
+assert.equal(allowed({...aiApproved,source_title:"윤석열 평양 무인기 항소심 징역 23년 감형",title:"윤석열, 2심서 징역 23년으로 감경"}),false);
+assert.equal(allowed({...aiApproved,source_title:"법원 판결 이유 분석",title:"재판부, 판결 관련 설명"}),false);

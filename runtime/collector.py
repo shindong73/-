@@ -25,7 +25,7 @@ from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 
 from ai_news import BREAKING_RE, VERSION as AI_REVIEW_VERSION, breaking_caption, comparable_caption, too_similar_caption
-from ai_news import unsuitable_automatic_item, LIGHT_BROADCAST_REASON
+from ai_news import unsuitable_automatic_item, LIGHT_BROADCAST_REASON, stale_event_title, stale_automatic_item, stale_prior_report, STALE_EVENT_REASON
 from live_gate import is_live
 
 ROOT = Path(__file__).resolve().parent
@@ -1301,9 +1301,9 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
         title = clean_title(item.findtext("title") or item.findtext("{*}title") or "")
         warning_title = None if (ai_mode and excluded_ticker_topic(title)) else confirmed_warning_caption(title)
         # A fresh RSS timestamp cannot reset an already-known decision clock.
-        if not ai_mode and repeated_old_decision(title, current):
+        if repeated_old_decision(title, current) or (not warning_title and (stale_event_title(title, current) or secondary_court_explainer(title))):
             counters["stale"] += 1
-            note_rejection(item, title, "이미 발표된 과거 징계 의결")
+            note_rejection(item, title, "이미 발표된 과거 징계 의결" if repeated_old_decision(title, current) else STALE_EVENT_REASON)
             continue
         # Excluded topics do not belong in any automatic ticker category.
         if not ai_mode and excluded_ticker_topic(title):
@@ -1465,10 +1465,13 @@ def persist_ai_reservation(state: dict) -> None:
     subprocess.run(["git", "push", "origin", "HEAD:refs/heads/main"], cwd=repo, check=True)
 
 
-def restyle_active_captions(items: list, *, block_negative: bool = True) -> list:
+def restyle_active_captions(items: list, *, block_negative: bool = True, current=None) -> list:
+    current = current or now_utc()
     styled = []
     for item in items:
-        if isinstance(item, dict) and unsuitable_automatic_item(item):
+        if isinstance(item, dict) and (unsuitable_automatic_item(item) or stale_automatic_item(item,current)):
+            continue
+        if isinstance(item, dict) and not (item.get("is_manual") or item.get("is_test") or item.get("kind") == "warning") and (repeated_old_decision(item.get("source_title") or item.get("title") or "",current) or secondary_court_explainer(item.get("source_title") or item.get("title") or "")):
             continue
         if isinstance(item, dict) and block_negative and excluded_automatic_politics(item):
             continue
@@ -1540,7 +1543,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
         and current - timedelta(days=7) <= date <= current + timedelta(minutes=5)
     ][-300:]
     recent: list[dict] = []
-    for old in restyle_active_captions(prev.get("items", []), block_negative=block_negative and ai_mode):
+    for old in restyle_active_captions(prev.get("items", []), block_negative=block_negative and ai_mode, current=current):
         if not isinstance(old, dict) or not old.get("id") or not old.get("title"):
             continue
         if ai_mode and not old.get("is_manual") and not old.get("is_test"):
@@ -1648,9 +1651,12 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
         eligible_feed_articles = len(news)
         if ai_mode:
             from ai_news import review_candidates
+            # Earlier publisher-validated reports remain freshness evidence even if never aired.
+            earlier_reports = [*history, *[x for x in [*old_rejections,*rejected_now]
+                if isinstance(x,dict) and x.get("reason") in ("기사 유효기간 초과","이번 방송 시작 전 보도","이미 발표된 과거 징계 의결",STALE_EVENT_REASON)]]
             news, ai_rejections, ai_status = review_candidates(
                 news, history, seen, state, now_utc(), persist_reservation=persist_reservation,
-                block_negative=block_negative)
+                block_negative=block_negative, earlier_reports=earlier_reports)
             rejected_now.extend(ai_rejections)
             if ai_status not in ("ok", "idle"):
                 failures.append("AI desk: " + ai_status)
@@ -1708,9 +1714,12 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
                     "published_at":item["published_at"], "first_seen_at":iso(current),
                     "reason":"자동 속보 편집 기준에 따라 제외"})
                 continue
-            if (item["kind"] == "politics" and not ai_verified
-                    and repeated_old_decision(original_title, current)):
+            if item["kind"] != "warning" and (repeated_old_decision(original_title, current)
+                    or secondary_court_explainer(original_title) or stale_automatic_item(item,current)
+                    or (ai_mode and stale_prior_report(item,earlier_reports,current))):
                 seen[item["id"]] = iso(current)
+                rejected_now.append({"id":item["id"],"source":item["source"],"title":original_title,
+                    "published_at":item["published_at"],"first_seen_at":iso(current),"reason":STALE_EVENT_REASON})
                 continue
             # Same event across broadcasters and successive checks:
             # retain up to seven days of decision history, so a new article

@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const SCRIPT_VERSION = 'ai-live-news-20261204-duration45';
+  const SCRIPT_VERSION = 'ai-live-news-20261204-eventfresh';
   const DISPLAY_MS = 45000;
   // Smart start-to-start gap. High-impact national decisions should not
   // become stale during a fixed 12-minute wait. Never overlap 45s captions.
@@ -273,6 +273,12 @@
       .replace(/\s+/g,' ').trim();
   }
   const lightBroadcastBan = /사망(?!률)|숨\s*(?:져|졌|지다|진|지고|질)|목숨을\s*잃|생명을\s*잃|숨을\s*거두|별세|부고|타계|영면|운명하|자살|극단적\s*선택|스스로\s*(?:목숨|생명)|참사|희생자|유가족|장례식|장례\s*절차|추모(?:식|제|비|관|행사|공간|행렬|기간|집회|공원|하|했|의)|살인(?!적)|살해|성폭력|성폭행|성추행|강간|납치|흉기\s*(?:난동|공격)|(?:아동|노인|장애인|동물)\s*학대|학대\s*(?:사건|피해|혐의)|암\s*투병|투병\s*(?:중|끝|생활)|위독|중환자|중상(?:자|을|으로|입|환자)|실종자|실종\s*(?:신고|수색|사건)|전사자|인명\s*피해|인명피해|사상자|사상\s*(?:\d|수십|수백)|[0-9,]+\s*명\s*사상/;
+  function staleEventTitle(title, now = Date.now()) {
+    if (/(?:판결문|결정문|선고|감형|감경|판결)\s*(?:의\s*)?(?:이유|배경|의미|해설|분석|보니|들여다보니)|재조명|되짚어|다시\s*보기|이\s*시각\s*헤드라인|뉴스\s*총정리|하루\s*뉴스|(?:오늘|주간)\s*주요\s*뉴스/.test(title)) return true;
+    return now > Date.parse('2026-12-04T07:20:00Z') &&
+      /윤석열|윤\s*전\s*대통령|尹/.test(title) && /무인기|일반이적|평양|징역\s*23\s*년|(?:7\s*년|30\s*년).{0,16}(?:감형|감경|줄|깎)/.test(title) &&
+      /감형|감경|깎|줄어|줄였|23\s*년|항소심|2심/.test(title) && !/(?:상고|재상고|재심)\s*(?:장\s*)?(?:제기|청구|접수|신청|포기|취하|기각|인용|결정)|대법원.{0,15}(?:파기|선고|확정)/.test(title);
+  }
   function allowBroadcast(item) {
     if (!item || typeof item.title !== 'string' || !item.title.trim()) return false;
     // USGS is disabled by request. Reject old encrypted queues and any
@@ -289,6 +295,8 @@
     const sourceTitle = typeof item.source_title === 'string' ? item.source_title : '';
     if (!(item.is_manual === true && item.source === '직접 입력' && String(item.id||'').startsWith('manual-')) &&
         (lightBroadcastBan.test(sourceTitle) || lightBroadcastBan.test(item.title))) return false;
+    if (!(item.is_manual === true && item.source === "직접 입력" && String(item.id||"").startsWith("manual-")) &&
+        item.kind !== "warning" && (staleEventTitle(sourceTitle) || staleEventTitle(item.title))) return false;
     // AI editorial decisions are made server-side. Validate only provenance,
     // caption format and the versioned approval marker, not political words.
     if (item.review_engine === 'openai-v1') {

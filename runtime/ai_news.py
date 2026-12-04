@@ -43,6 +43,59 @@ def unsuitable_automatic_item(item):
         return False
     return unsuitable_broadcast_title(item.get("source_title")) or unsuitable_broadcast_title(item.get("title"))
 
+# Verified first wire report, not the timestamp of a subsequent rewrite.
+# Yonhap AKR20261204128600004, 2026-12-04 15:50 KST.
+KNOWN_YOON_APPEAL_REPORT = datetime.fromisoformat("2026-12-04T06:50:00+00:00")
+YOON_APPEAL_PERSON = re.compile(r"윤석열|윤\s*전\s*대통령|尹")
+YOON_APPEAL_CASE = re.compile(r"무인기|일반이적|평양|징역\s*23\s*년|(?:7\s*년|30\s*년).{0,16}(?:감형|감경|줄|깎)")
+YOON_APPEAL_RESULT = re.compile(r"감형|감경|깎|줄어|줄였|23\s*년|항소심|2심")
+SEPARATE_COURT_ACTION = re.compile(r"(?:상고|재상고|재심)\s*(?:장\s*)?(?:제기|청구|접수|신청|포기|취하|기각|인용|결정)|대법원.{0,15}(?:파기|선고|확정)")
+RECAP_HEADLINE = re.compile(r"(?:판결문|결정문|선고|감형|감경|판결)\s*(?:의\s*)?(?:이유|배경|의미|해설|분석|보니|들여다보니)|재조명|되짚어|다시\s*보기|이\s*시각\s*헤드라인|뉴스\s*총정리|하루\s*뉴스|(?:오늘|주간)\s*주요\s*뉴스")
+STALE_EVENT_REASON = "최초 보도 30분 경과 또는 과거 사건 재보도"
+
+def stale_event_title(title, current):
+    title = str(title or "")
+    if RECAP_HEADLINE.search(title):
+        return True
+    return bool(current > KNOWN_YOON_APPEAL_REPORT + timedelta(minutes=30)
+                and YOON_APPEAL_PERSON.search(title) and YOON_APPEAL_CASE.search(title)
+                and YOON_APPEAL_RESULT.search(title) and not SEPARATE_COURT_ACTION.search(title))
+
+def stale_automatic_item(item, current):
+    if item.get("is_manual") or item.get("is_test") or item.get("kind") == "warning":
+        return False
+    return stale_event_title(item.get("source_title"), current) or stale_event_title(item.get("title"), current)
+
+def stale_prior_report(item, reports, current):
+    """Exact / near-verbatim earlier verified coverage cannot reset the event clock."""
+    original = str(item.get("source_title") or item.get("title") or "")
+    key = comparable_caption(original)
+    if len(key) < 10:
+        return False
+    for prior in reports:
+        try:
+            at = datetime.fromisoformat(str(prior.get("published_at","")).replace("Z","+00:00"))
+            if at >= current - timedelta(minutes=30) or at < current - timedelta(days=7):
+                continue
+        except (TypeError, ValueError):
+            continue
+        old = str(prior.get("source_title") or prior.get("title") or "")
+        other = comparable_caption(old)
+        if len(other) < 10:
+            continue
+        if key == other:
+            return True
+        # Do not merge a separate legal ruling or a changed result into old coverage.
+        if (SEPARATE_COURT_ACTION.search(original) or SEPARATE_COURT_ACTION.search(old)
+                or set(re.findall(r"\d+",original)) != set(re.findall(r"\d+",old))):
+            continue
+        if SequenceMatcher(None,key,other,autojunk=False).ratio() >= 0.94:
+            return True
+    return False
+
+EVENT_FRESHNESS_POLICY = """
+최우선 최신성 규칙: 기사 송고·수정 시각이 아니라 실제 사건 발생 및 최초 보도 시각을 기준으로 30분 이내에 새로 발생·확인된 사건만 선정한다. history는 이전에 선정된 기사이고 earlier_reports는 이미 앞서 보도되었으나 송출하지 않았을 수도 있는 언론사 원문과 발행 시각이다. 두 자료를 모두 비교하여 인물·사건·재판 심급·판결 결과·발표 내용이 같은 사건이면 제목, 매체, 숫자 표현, 링크, 종합·2보·후속 보도 시각이 달라도 동일 사건으로 처리한다. 이전 보도가 30분을 넘겼거나 실제 발생이 이전인 사건, 판결 이유·해설·재인용·재조명·뉴스 모음은 선정하지 않는다. 새 기사나 속보 표시는 새로운 사건의 증거가 아니다. 기존 사건의 새 판결·상고 접수·공식 새 결정처럼 독립적인 새 조치가 원문에 분명할 때만 예외로 새 사건을 심사한다. 실제 새로운 발생 시각을 판단할 증거가 부족하거나 기존 사건 재보도인지 불분명하면 제외한다. 2026-12-04 평양 무인기 사건 윤석열 항소심 감형은 15:50 KST 이미 보도되었으므로 16:20 이후 같은 판결 재보도는 금지한다.
+"""
 LIGHT_BROADCAST_POLICY = """
 최우선 편집 제한: 웃고 떠드는 가벼운 생방송이므로 사망·별세·부고·자살 및 자살 시도·참사·추모·장례·유가족·살인·성폭력·납치·흉기 난동·학대·심각한 인명 피해·중상·투병·위독·실종 수색·전쟁 희생·비극적인 개인사·잔혹한 범죄 등 무겁고 비극적인 사건 중심의 보도는 중요도와 관계없이 모든 우선순위에서 제외한다. 완곡한 표현, 동의어, 간접적 암시로 같은 사건을 보도하는 경우도 의미를 판단해 제외한다. 금지된 사건을 다른 제목으로 바꾸거나 피해 내용을 삭제해 우회 송출하지 않는다. 다만 그 자체가 독립적인 현재 공공안전 정보인 공식 위급재난문자, 긴급 대피명령, 국가재난사태 선포, 광역 정전·통신 장애, 경계경보 발령·해제는 금지 주제가 원문이나 자막에 포함되지 않는 경우에만 기존 긴급성 기준에 따라 허용한다. 일상적인 사고 또는 비극 자체는 예외가 아니다. 이 제한은 앞선 다른 뉴스 선정 규칙보다 우선한다. 금지 주제와 관련된 기사인지 확실하지 않으면 송출하지 않는다.
 """
@@ -128,7 +181,7 @@ def breaking_caption(value):
 
 
 def review_candidates(news, history, seen, state, current, request=call_model, *, persist_reservation=None,
-                      block_negative=True):
+                      block_negative=True, earlier_reports=()):
     """Return approved candidates, audit rejections, and status. No AI fallback."""
     warnings = []
     blocked = []
@@ -136,13 +189,14 @@ def review_candidates(news, history, seen, state, current, request=call_model, *
     for x in news:
         if x["id"] in seen:
             continue
-        if unsuitable_automatic_item(x):
+        stale = stale_automatic_item(x, current) or (x.get("kind") != "warning" and stale_prior_report(x, earlier_reports, current))
+        if unsuitable_automatic_item(x) or stale:
             if x["id"] not in blocked_ids:
                 blocked_ids.add(x["id"])
                 seen[x["id"]] = current.isoformat()
                 blocked.append({"id":x["id"],"source":x["source"],"title":x.get("source_title") or x["title"],
                     "published_at":x["published_at"],"first_seen_at":current.isoformat(),
-                    "reason": "일반 교통사고: 국가적 재난 기준 미충족" if routine_road_incident(x.get("source_title") or x["title"]) else LIGHT_BROADCAST_REASON})
+                    "reason": STALE_EVENT_REASON if stale else ("일반 교통사고: 국가적 재난 기준 미충족" if routine_road_incident(x.get("source_title") or x["title"]) else LIGHT_BROADCAST_REASON)})
         elif x["kind"] == "warning":
             warnings.append(x)
     raw = {}
@@ -174,7 +228,21 @@ def review_candidates(news, history, seen, state, current, request=call_model, *
     past = [{"headline":str(x.get("title",""))[:120],"published_at":x.get("published_at"),
              **({"original":x["source_title"][:160]} if isinstance(x.get("source_title"), str) else {})}
             for x in history[-40:]]
-    content = json.dumps({"now":current.isoformat(),"history":past,"articles":candidates},
+    # Select bounded, textually related earlier coverage from existing RSS/audit data.
+    # No extra network or AI call is required.
+    batch_keys = [comparable_caption(x["source_title"]) for x in batch]
+    evidence = []
+    for prior in earlier_reports:
+        title = str(prior.get("source_title") or prior.get("title") or "")
+        prior_key = comparable_caption(title)
+        if not prior_key:
+            continue
+        score = max((SequenceMatcher(None,k,prior_key,autojunk=False).ratio() for k in batch_keys), default=0)
+        if score >= 0.28:
+            evidence.append((score, {"headline":title[:160],"published_at":prior.get("published_at")}))
+    evidence.sort(key=lambda x:x[0], reverse=True)
+    old_reports = list({(x["headline"],x["published_at"]):x for _,x in evidence[:30]}.values())
+    content = json.dumps({"now":current.isoformat(),"history":past,"earlier_reports":old_reports,"articles":candidates},
                          ensure_ascii=False,separators=(",",":"))
     caption_style = (
         "\n방송 화면 하단에 바로 띄울 속보 자막 말투로 작성한다. 한 문장 분량의 기사체나 "
@@ -188,7 +256,7 @@ def review_candidates(news, history, seen, state, current, request=call_model, *
         "직접 인용은 사실을 왜곡하지 않는 간접 전달로 전환하고 발언 주체를 유지한다. 확정과 검토를 혼동하거나 자극적인 표현을 추가하지 않는다. "
         "사실을 유지하면서 독립적인 표현으로 작성할 수 없다면 해당 기사를 제외한다."
     )
-    instructions = INSTRUCTIONS + caption_style + LIGHT_BROADCAST_POLICY
+    instructions = INSTRUCTIONS + caption_style + LIGHT_BROADCAST_POLICY + EVENT_FRESHNESS_POLICY
     if block_negative:
         instructions += EDITORIAL_SCOPE
     payload = {"model":MODEL,"instructions":instructions,"input":content,"service_tier":"default",
@@ -240,6 +308,8 @@ def review_candidates(news, history, seen, state, current, request=call_model, *
                  and not routine_road_incident(original)
                  and not unsuitable_broadcast_title(original)
                  and not unsuitable_broadcast_title(caption)
+                 and not stale_event_title(original,current)
+                 and not stale_event_title(caption,current)
                  and 8 <= len(caption) <= 90 and not too_similar_caption(caption, original)
                  and caption_numbers <= source_numbers
                  and casualty_scales(caption) <= casualty_scales(original)
