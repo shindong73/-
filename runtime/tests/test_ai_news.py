@@ -272,3 +272,35 @@ class TestAIReview(unittest.TestCase):
                 {"id":"a","selected":True,"caption":"국무위원 별세 소식 발표","priority":95,"reason":"속보"}]})
             return response
         self.assertEqual(review_candidates([self.article],[],{}, {},self.now,bad)[0],[])
+
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_known_old_yoon_verdict_never_republished(self):
+        from ai_news import stale_event_title
+        now=datetime.fromisoformat("2026-12-04T09:53:00+00:00")
+        for title in ("윤석열 평양 무인기 항소심 징역 23년 감형",
+                      "尹 2심 7년 감경…징역 23년",
+                      "윤 전 대통령 일반이적 2심 형량 감경 이유"):
+            item={**self.article,"source_title":title,"published_at":now.isoformat()}
+            result,rejected,status=review_candidates([item],[],{}, {},now,
+                lambda *_:self.fail("old event must not consume API"))
+            self.assertEqual((result,status),([],"idle"))
+            self.assertIn("최초 보도",rejected[0]["reason"])
+            self.assertEqual(restyle_active_captions([{**item,"review_engine":"openai-v1"}],current=now),[])
+        self.assertFalse(stale_event_title("윤석열 평양 무인기 항소심 징역 23년 감형",
+                         datetime.fromisoformat("2026-12-04T06:55:00+00:00")))
+        self.assertFalse(stale_event_title("윤석열 무인기 항소심 판결에 상고 제기",now))
+
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_fresh_article_timestamp_does_not_reset_old_event(self):
+        from datetime import timedelta
+        old={"title":self.article["source_title"],"published_at":(self.now-timedelta(hours=2)).isoformat()}
+        result,rejects,status=review_candidates([self.article],[],{}, {},self.now,
+             lambda *_:self.fail("already reported event must not call API"),earlier_reports=[old])
+        self.assertEqual((result,status),([],"idle"))
+        self.assertIn("최초 보도",rejects[0]["reason"])
+        def reply(payload,key):
+            self.assertIn("최우선 최신성",payload["instructions"])
+            self.assertTrue(json.loads(payload["input"])["earlier_reports"])
+            return self.reply(payload,key)
+        related={**old,"title":"정부의 이전 국가 정책 대책 발표"}
+        self.assertEqual(review_candidates([self.article],[],{}, {},self.now,reply,earlier_reports=[related])[2],"ok")
