@@ -1,9 +1,9 @@
 (() => {
   'use strict';
-  const SCRIPT_VERSION = 'ai-live-news-20261203c';
-  const DISPLAY_MS = 40000;
+  const SCRIPT_VERSION = 'ai-live-news-20261204-duration45';
+  const DISPLAY_MS = 45000;
   // Smart start-to-start gap. High-impact national decisions should not
-  // become stale during a fixed 12-minute wait. Never overlap 40s captions.
+  // become stale during a fixed 12-minute wait. Never overlap 45s captions.
   const REGULAR_GAP_MS = 2 * 60 * 1000;
   const MAJOR_GAP_MS = 45 * 1000;
   const MAJOR_PRIORITY = 90;
@@ -117,7 +117,7 @@
       const records=displayedLog();
       for (const row of records.filter(x => x && x.id && x.title && x.started_at &&
         !x.synced_to_server && !x.is_test &&
-        Date.parse(x.started_at) > Date.now()-30*86400000).slice(-20)) {
+        Date.parse(x.started_at) > Date.now()-30*86450000).slice(-20)) {
         const id=toHex(await crypto.subtle.digest('SHA-256',
           new TextEncoder().encode(row.id + '|' + row.started_at)));
         const iv=crypto.getRandomValues(new Uint8Array(12));
@@ -481,7 +481,7 @@
             '기사 규칙·유효기간 통과: ' + eligible.length + '건\\n' +
             '이 브라우저에서 이미 처리한 기사: ' + alreadyHandled + '건\\n' +
             '이 브라우저의 미처리 기사: ' + pending + '건\\n' +
-            '송출 간격: 일반 2분 / 주요 45초 / 긴급경보·수동 즉시\\n' +
+            '자막 표시: 45초 / 송출 간격: 일반 2분 / 주요 45초 / 긴급경보·수동 즉시\\n' +
             '다음 기사 대기: ' + cooldownSeconds + '초\\n' +
             '최근 수집 경로 성공: ' + (Number(stat.rss_sources_ok)||0) + '개\\n' +
             '최근 신규 선정: ' + (Number(stat.newly_selected)||0) + '건\\n' +

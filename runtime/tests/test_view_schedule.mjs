@@ -16,8 +16,8 @@ assert.ok(view.includes('const REGULAR_GAP_MS = 2 * 60 * 1000;'),
   'ordinary news should use a 2-minute gap');
 assert.ok(view.includes('const MAJOR_GAP_MS = 45 * 1000;'),
   'major breaking news should use a 45-second gap');
-assert.ok(view.includes('const DISPLAY_MS = 40000;'),
-  '40-second display duration must remain unchanged');
+assert.ok(view.includes('const DISPLAY_MS = 45000;'),
+  '45-second display duration must remain unchanged');
 assert.ok(view.includes('const WARNING_MAX_AGE_MS = 15 * 60 * 1000;'),
   'civil-defense warnings must keep their short age limit');
 assert.ok(view.includes('if (raw === lastPayload && !DIAGNOSE) { next(); return; }'),
@@ -58,7 +58,7 @@ const context = {
   allowBroadcast(item) {return item.id !== 'rejected';}
 };
 const harness = `(() => {
-  const DISPLAY_MS = 40000, MAX_AGE_MS = 30 * 60000;
+  const DISPLAY_MS = 45000, MAX_AGE_MS = 30 * 60000;
   const WARNING_MAX_AGE_MS = 15 * 60000;
   const maxDisplayAge = item => item?.kind === 'warning' ? WARNING_MAX_AGE_MS : MAX_AGE_MS;
   const REGULAR_GAP_MS = 2 * 60000;
@@ -90,7 +90,7 @@ function advance(ms) {
   clock=limit;
 }
 // Three simultaneous major stories: show consecutively about every 45 seconds
-// (after each 40s caption), not 12 minutes apart.
+// (after each 45s caption), not 12 minutes apart.
 ticker.offer(article('first'));ticker.offer(article('second'));ticker.offer(article('third'));
 ticker.next();
 assert.deepEqual(records,['first'],'first major story must start immediately');
@@ -105,37 +105,37 @@ assert.equal(ticker.canStartCaption({kind:'politics',priority:90},clock),false,
   'a second major story waits until 45 seconds after first start');
 assert.equal(ticker.canStartCaption({kind:'politics',priority:60},clock),false,
   'ordinary news waits 2 minutes after last start');
-advance(30360);
+advance(40000);
 assert.equal(ticker.state().active,true,
-  'caption must remain visible at 30 seconds of 40-second duration');
-advance(10000);
-assert.equal(ticker.state().active,false,
-  'caption must finish after 40 seconds and close animation');
-assert.deepEqual(records,['first'],'second article must wait a few seconds after the first');
+  'caption must still be active at the previous 40-second duration');
 assert.equal(ticker.queue.length,2,'queued articles must remain until displayed');
-advance(4550);
+advance(4999);
 ticker.next();
 assert.deepEqual(records,['first'],'major news must not appear before 45-second mark');
-advance(200);
+advance(1);
+assert.equal(ticker.state().active,true,'closing animation still occupies the ticker');
+ticker.next();
+assert.deepEqual(records,['first'],'no overlap during closing animation');
+advance(359);
+assert.deepEqual(records,['first'],'closing animation must finish first');
+advance(1);
+assert.deepEqual(records,['first','second'],
+  'second important article starts after 45 seconds plus the 360ms close animation');
+advance(45359);
 ticker.next();
 assert.deepEqual(records,['first','second'],
-  'second important article starts after about 45 seconds, not 12 minutes');
-advance(44900);
-ticker.next();
-assert.deepEqual(records,['first','second'],
-  'third headline must wait for the new 45-second interval');
-advance(200);
-ticker.next();
+  'third headline must wait until the previous caption closes');
+advance(1);
 assert.deepEqual(records,['first','second','third'],
-  'third headline is broadcast after about 90 seconds from first');
+  'third headline is broadcast after about 91 seconds from first');
 assert.equal(ticker.seen.third>0,true);
 
 // Non-major news still respects the two-minute start-to-start protection.
-advance(40500);
+advance(45500);
 ticker.offer(article('normal','politics',60));
 ticker.next();
 assert.deepEqual(records,['first','second','third']);
-advance(79400);
+advance(74400);
 ticker.next();
 assert.deepEqual(records,['first','second','third'],
   'normal news must not run before the 2-minute interval');
@@ -145,12 +145,12 @@ assert.deepEqual(records,['first','second','third','normal'],
   'normal headline becomes eligible after 2 minutes');
 
 // A confirmed civil-defense warning runs directly after a currently shown
-// 40-second caption, rather than waiting for normal news cooldown.
+// 45-second caption, rather than waiting for normal news cooldown.
 ticker.offer(article('warning-now','warning',100));
-advance(40360);
+advance(45360);
 assert.deepEqual(records,['first','second','third','normal','warning-now'],
   'an urgent warning starts as soon as the prior caption closes');
-advance(40360);
+advance(45360);
 const oldWarning = {...article('expired-warning','warning',100),
   published_at:'2026-11-25T00:00:00Z', detected_at:'2026-11-25T00:00:00Z'};
 ticker.offer(oldWarning);
@@ -177,14 +177,14 @@ assert.equal(records.includes('only-while-visible'),true,
 // Manual caption bypasses automatic gap, but never overlaps an active bar.
 ticker.offer({...article('manual-now','politics',200),
   is_manual:true,source:'직접 입력'});
-advance(40360);
+advance(45360);
 assert.equal(records.at(-1),'manual-now',
   'manual headline broadcasts after current caption closes');
 const sample = {...article('test-offline','politics',0),is_test:true,title:'[테스트] 가상 속보'};
 ticker.offer(article('ordinary-cooldown','politics',80));
 ticker.offer(sample);
 context.document.visibilityState='hidden';
-advance(40360);
+advance(45360);
 assert.equal(ticker.seen[sample.id],undefined,'hidden source leaves the sample queued');
 context.document.visibilityState='visible';
 ticker.next();
@@ -204,7 +204,7 @@ const logTo = view.indexOf('  async function syncDisplayedLog()',logFrom);
 assert.ok(logFrom > 0 && logTo > logFrom);
 const logMemory = runInNewContext(`(() => {
   const DISPLAY_LOG_KEY = 'view-displayed-headlines-v1';
-  const DISPLAY_MS = 40000, LOG_API = '';
+  const DISPLAY_MS = 45000, LOG_API = '';
   const localStorage = {
     getItem(){return null;},
     setItem(){throw new Error('QuotaExceededError');}
@@ -213,8 +213,8 @@ const logMemory = runInNewContext(`(() => {
   return {recordDisplay,displayedLog,persistDisplayedLog};
 })()`);
 logMemory.recordDisplay({id:'log-1',kind:'politics',source:'KBS',title:'국회가 법안 가결'});
-assert.equal(logMemory.displayedLog()[0].planned_duration_seconds,40,
-  'actual display-start records must use 40 seconds');
+assert.equal(logMemory.displayedLog()[0].planned_duration_seconds,45,
+  'actual display-start records must use 45 seconds');
 logMemory.recordDisplay({id:'log-2',kind:'politics',source:'MBC',title:'정부가 중대 결정 발표'});
 assert.equal(logMemory.displayedLog().length,2,
   'central-sync queue must retain new display records if localStorage fails');
@@ -249,12 +249,12 @@ assert.equal(reloads,0,'do not reload when script has not changed');
 remoteVersion='newer-client-build';
 updateClient.setActive(true);
 await updateClient.checkClientVersion();
-assert.equal(reloads,0,'do not interrupt a 40-second active caption for a code update');
+assert.equal(reloads,0,'do not interrupt a 45-second active caption for a code update');
 updateClient.setActive(false);
 await updateClient.checkClientVersion();
 assert.equal(reloads,1,'apply future code updates when OBS is idle');
 
-console.log('OBS adaptive schedule, 40-second bar, crash-safe logs and version checks OK');
+console.log('OBS adaptive schedule, 45-second bar, crash-safe logs and version checks OK');
 
 // Fresh discovery must never revive an old publication or prior-session headline.
 const priorSession = {...article('prior-session'), published_at:new Date(clock-60000).toISOString()};
