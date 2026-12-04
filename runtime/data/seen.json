@@ -757,9 +757,9 @@
   },
   "ai_budget_v1": {
     "month": "2026-12",
-    "reserved_micro_usd": 810251,
+    "reserved_micro_usd": 813112,
     "actual_micro_usd": 144211,
-    "requests": 347,
+    "requests": 348,
     "input_tokens": 1060432,
     "output_tokens": 76030
   }
