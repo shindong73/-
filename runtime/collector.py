@@ -1303,7 +1303,7 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
         # A fresh RSS timestamp cannot reset an already-known decision clock.
         if repeated_old_decision(title, current) or (not warning_title and (stale_event_title(title, current) or secondary_court_explainer(title))):
             counters["stale"] += 1
-            note_rejection(item, title, "이미 발표된 과거 징계 의결" if repeated_old_decision(title, current) else STALE_EVENT_REASON)
+            note_rejection(item, title, "이미 발표된 과거 징계 의결" if repeated_old_decision(title, current) else ("판결 해설·후속 보도, 새 속보 아님" if secondary_court_explainer(title) else STALE_EVENT_REASON))
             continue
         # Excluded topics do not belong in any automatic ticker category.
         if not ai_mode and excluded_ticker_topic(title):
