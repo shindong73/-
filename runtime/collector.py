@@ -1505,9 +1505,9 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
         # Migration: legacy automatic queues have no live-session identity.
         if not prev.get("live_session_started_at"):
             items = [x for x in items if x.get("is_manual") or x.get("is_test")]
-        if items != prev["items"] or prev.get("display_seconds") != 45:
+        if items != prev["items"] or prev.get("display_seconds") != 50:
             prev["items"] = items
-            prev["display_seconds"] = 45
+            prev["display_seconds"] = 50
             write_json(OUT_PATH, prev)
             print("Updated the active automatic caption queue.")
         return prev
@@ -1823,7 +1823,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
             "published_at": item["published_at"],
             "detected_at": item.get("detected_at") or iso(current),
             "link": item.get("link", ""),
-            "display_seconds": 45
+            "display_seconds": 50
         })
         logged_ids.add(item["id"])
     delivery_log = delivery_log[-500:]
@@ -1841,7 +1841,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
     output = {
         "generated_at": iso(current) if active != old_items else prev.get("generated_at"),
         "update_interval_minutes": 1,
-        "display_seconds": 45,
+        "display_seconds": 50,
         "items": active,
         "live_session_started_at": iso(live_session_start) if ai_mode and live_session_start else prev.get("live_session_started_at"),
         "last_live_scan_at": iso(now_utc()) if ai_mode and news_source_successes > 0 else prev.get("last_live_scan_at"),
