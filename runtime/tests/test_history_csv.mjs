@@ -46,3 +46,22 @@ assert.ok(source.includes('actions/workflows/refresh.yml') &&
   'Only a GitHub-authenticated workflow can submit operator-entered captions');
 
 console.log('CSV formula safety and history-state regression tests OK');
+
+const timeoutStart=source.indexOf('  async function fetchJsonWithTimeout(');
+const timeoutEnd=source.indexOf('  async function loadRemote()',timeoutStart);
+assert.ok(timeoutStart>=0 && timeoutEnd>timeoutStart);
+const createFetch=new Function('fetch',source.slice(timeoutStart,timeoutEnd)+'return fetchJsonWithTimeout;');
+const stalled=createFetch((_url,opts)=>new Promise((_resolve,reject)=>{
+  opts.signal.addEventListener('abort',()=>reject(new Error('aborted')),{once:true});
+}));
+await assert.rejects(stalled('https://example.invalid',{},5),/서버 응답 시간 초과/);
+const stalledBody=createFetch(async (_url,opts)=>({ok:true,json:()=>new Promise((_resolve,reject)=>{
+  opts.signal.addEventListener('abort',()=>reject(new Error('aborted')),{once:true});
+})}));
+await assert.rejects(stalledBody('https://example.invalid',{},5),/서버 응답 시간 초과/);
+const successful=createFetch(async()=>({ok:true,json:async()=>({entries:[]})}));
+assert.deepEqual(await successful('https://example.invalid',{},100),{entries:[]});
+const failed=createFetch(async()=>({ok:false,status:503}));
+await assert.rejects(failed('https://example.invalid'),/HTTP 503/);
+assert.ok(source.includes('fetchJsonWithTimeout(LOG_API') && source.includes("fetchJsonWithTimeout('./data/payload.enc.json"));
+console.log('History request timeout and retry safety tests OK');

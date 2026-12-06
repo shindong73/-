@@ -156,3 +156,18 @@ jobs:
         uses: actions/deploy-pages@v4
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
+      - name: Verify history page reachability
+        if: github.event_name == 'push'
+        env:
+          PAGES_URL: ${{ steps.deploy.outputs.page_url }}
+        run: |
+          set -euo pipefail
+          base="${PAGES_URL%/}"
+          curl --fail --silent --show-error --max-time 12 --retry 3 --retry-delay 3 --retry-all-errors "$base/history.html?check=$GITHUB_RUN_ID" -o /tmp/history-check.html
+          grep -q 'id="selected"' /tmp/history-check.html
+          grep -q 'history.js?v=20261206-reconnect' /tmp/history-check.html
+          curl --fail --silent --show-error --max-time 12 --retry 3 --retry-delay 3 --retry-all-errors "$base/history.js?v=20261206-reconnect" -o /tmp/history-check.js
+          grep -q 'fetchJsonWithTimeout' /tmp/history-check.js
+          curl --fail --silent --show-error --max-time 12 --retry 3 --retry-delay 3 --retry-all-errors "$base/data/payload.enc.json?check=$GITHUB_RUN_ID" -o /tmp/history-check.enc
+          node -e 'const x=JSON.parse(require("fs").readFileSync("/tmp/history-check.enc","utf8"));if(x.v!==1||!x.ct||!x.iv||!x.salt) process.exit(1)'
+          echo 'History HTML, JavaScript and encrypted feed reachable'
