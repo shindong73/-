@@ -235,6 +235,22 @@
     link.href=url;link.download='obs-actual-displayed-captions.csv';link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
+  // Time out both response headers and body. Preserve the previous successful
+  // snapshot if either service stalls, and never keep refresh locked forever.
+  async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 10000) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, {...options, signal:controller.signal});
+      if (!response.ok) throw Error('HTTP '+response.status);
+      return await response.json();
+    } catch (error) {
+      if (controller.signal.aborted) throw Error('서버 응답 시간 초과 (새로고침으로 재시도)');
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
   async function loadRemote() {
     remoteError='';
     if(!LOG_API) { remote=[]; return; }
@@ -242,11 +258,9 @@
     try {
       const hash=toHex(await crypto.subtle.digest('SHA-256',
         new TextEncoder().encode(secret)));
-      const response=await fetch(LOG_API,{
+      const data=await fetchJsonWithTimeout(LOG_API,{
         mode:'cors',cache:'no-store',headers:{Authorization:'Bearer '+hash}
       });
-      if(!response.ok) throw Error('HTTP '+response.status);
-      const data=await response.json();
       if(!Array.isArray(data.entries)) throw Error('잘못된 기록 형식');
       const values=await Promise.all(data.entries.map(async entry => {
         try {
@@ -265,9 +279,8 @@
     scanError='';
     if(!secret) {scanError='암호화 키가 없습니다.';return;}
     try {
-      const response=await fetch('./data/payload.enc.json?v='+Date.now(),{cache:'no-store'});
-      if(!response.ok) throw Error('HTTP '+response.status);
-      const data=await decryptFeed(await response.json());
+      const envelope=await fetchJsonWithTimeout('./data/payload.enc.json?v='+Date.now(),{cache:'no-store'});
+      const data=await decryptFeed(envelope);
       scanAt=data.last_scan_at || data.generated_at || '';
       newsSuccessAt=data.last_news_source_success_at || '';
       scanFailures=Array.isArray(data.last_check_errors) ? data.last_check_errors : [];
