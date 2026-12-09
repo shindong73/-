@@ -42,7 +42,7 @@ jobs:
                   print('Worker health response invalid')
           print('Cloudflare deploy credentials configured:',bool(os.getenv('CF_DEPLOY_TOKEN') and os.getenv('CF_ACCOUNT_ID')))
           for p in ('view.html','history.html','data/payload.enc.json'):
-              status,body=probe('https://shindong73.github.io/-/'+p+'?diagnostic=20261210')
+              status,body=probe('https://shindong73.github.io/-/'+p+'?diagnostic=20261210-token-renewal')
               print('Pages',p,'HTTP:',status)
               if p.endswith('.json') and status==200:
                   try:
@@ -52,75 +52,3 @@ jobs:
                       print('Encrypted feed envelope invalid')
           PY
           python runtime/live_gate.py --probe
-      - name: Read recent Cloudflare cron errors
-        env:
-          CF_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          python - <<'PY'
-          import json,os,time,re
-          from urllib.request import Request,urlopen
-          from urllib.error import HTTPError
-          token=os.getenv('CF_DEPLOY_TOKEN')
-          account=os.getenv('CF_ACCOUNT_ID')
-          if not (token and account):
-              print('No Cloudflare deployment credentials')
-              raise SystemExit(0)
-          endpoint='https://api.cloudflare.com/client/v4/accounts/'+account
-          headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'}
-          def call(path,body=None):
-              try:
-                  with urlopen(Request(endpoint+path,headers=headers,data=json.dumps(body).encode() if body is not None else None),timeout=15) as r:
-                      return r.status,json.load(r)
-              except HTTPError as e:
-                  try:
-                      detail=json.loads(e.read())
-                      print('Cloudflare API error codes:',[x.get('code') for x in detail.get('errors',[])])
-                  except Exception:
-                      pass
-                  return e.code,{}
-              except Exception as e:
-                  print('Cloudflare network error:',type(e).__name__)
-                  return None,{}
-          status,settings=call('/workers/scripts/shindong-news-minute-trigger/settings')
-          print('Worker settings HTTP:',status)
-          if status==200:
-              obs=settings.get('result',{}).get('observability') or {}
-              print('Worker observability enabled:',obs.get('enabled') is True)
-          status,schedules=call('/workers/scripts/shindong-news-minute-trigger/schedules')
-          print('Cron settings HTTP:',status)
-          if status==200:
-              print('Minute trigger present:', '* * * * *' in json.dumps(schedules.get('result')))
-          now=int(time.time()*1000)
-          status,result=call('/workers/observability/telemetry/query',{'queryId':'news-diagnostic','timeframe':{'from':now-3600000,'to':now},'view':'events','limit':100,'parameters':{'filters':[{'key':'$workers.scriptName','operation':'eq','type':'string','value':'shindong-news-minute-trigger'}]}})
-          print('Observability query HTTP:',status)
-          if status==200:
-              # Never emit log body or any credentials. Only allowlisted error signatures.
-              data=json.dumps(result,ensure_ascii=False)
-              matches=re.findall(r'(?:YouTube OAuth HTTP|YouTube API HTTP|YouTube live status HTTP|GitHub workflow dispatch failed: HTTP) [0-9]{3}',data)
-              print('Sanitized recent error signatures:',sorted(set(matches)))
-              print('OAuth invalid_grant mentioned:', 'invalid_grant' in data)
-              print('Cron fired logged:', 'OBS minute cron fired:' in data)
-              print('Offline logged:', 'YouTube offline; skip collection' in data)
-          PY
-      - name: Observe next cron error without changing production
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          cat > /tmp/safe-tail.py <<'PY'
-          import re, sys
-          pattern=r'(?:YouTube OAuth HTTP|YouTube live status HTTP|GitHub workflow dispatch failed: HTTP) [0-9]{3}|YouTube OAuth secrets missing|YouTube offline; skip collection|Invalid YouTube response'
-          found=False
-          for line in sys.stdin:
-              match=re.search(pattern,line)
-              if match:
-                  print('Sanitized worker outcome:',match.group(0),flush=True)
-                  found=True
-                  break
-          if not found:
-              print('No matching cron outcome observed',flush=True)
-          PY
-          set +e
-          timeout 90s npx --yes wrangler@4 tail shindong-news-minute-trigger --format json 2>&1 | python -u /tmp/safe-tail.py
-          exit 0
