@@ -1,0 +1,18 @@
+name: Send one test caption
+on:
+  push:
+    branches: [send-test-caption-20261210]
+    paths: ['.github/workflows/send-test-caption-20261210.yml']
+permissions:
+  contents: read
+  actions: write
+jobs:
+  dispatch-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch existing sample caption on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run refresh.yml --repo shindong73/- --ref main -f task=sample_a
+          echo 'Requested a single clearly labelled sample caption (no RSS or OpenAI).'
