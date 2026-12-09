@@ -103,3 +103,24 @@ jobs:
               print('Cron fired logged:', 'OBS minute cron fired:' in data)
               print('Offline logged:', 'YouTube offline; skip collection' in data)
           PY
+      - name: Observe next cron error without changing production
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          cat > /tmp/safe-tail.py <<'PY'
+          import re, sys
+          pattern=r'(?:YouTube OAuth HTTP|YouTube live status HTTP|GitHub workflow dispatch failed: HTTP) [0-9]{3}|YouTube OAuth secrets missing|YouTube offline; skip collection|Invalid YouTube response'
+          found=False
+          for line in sys.stdin:
+              match=re.search(pattern,line)
+              if match:
+                  print('Sanitized worker outcome:',match.group(0),flush=True)
+                  found=True
+                  break
+          if not found:
+              print('No matching cron outcome observed',flush=True)
+          PY
+          set +e
+          timeout 90s npx --yes wrangler@4 tail shindong-news-minute-trigger --format json 2>&1 | python -u /tmp/safe-tail.py
+          exit 0
