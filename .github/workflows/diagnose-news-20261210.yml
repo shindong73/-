@@ -1,0 +1,54 @@
+name: Read-only news service diagnostics
+on:
+  push:
+    branches: [diagnose-news-live-20261210]
+    paths: ['.github/workflows/diagnose-news-20261210.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read-only service status
+        env:
+          LIVE_GATE_SECRET: ${{ secrets.VIEW_PASSPHRASE }}
+          CF_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from urllib.request import urlopen, Request
+          from urllib.error import HTTPError
+          base='https://shindong-news-minute-trigger.kkireutv.workers.dev'
+          def probe(url):
+              try:
+                  with urlopen(Request(url,headers={'Cache-Control':'no-store','User-Agent':'News-service-diagnostics'}),timeout=12) as r:
+                      return r.status,r.read(200000)
+              except HTTPError as e:
+                  return e.code,b''
+              except Exception as e:
+                  print('Network error:',type(e).__name__)
+                  return None,b''
+          status, body=probe(base+'/health')
+          print('Worker health HTTP:',status)
+          if status==200:
+              try:
+                  data=json.loads(body)
+                  print('Worker version:',data.get('version'))
+                  for k in ('youtube_oauth_configured','github_token_configured','worker_deployed'):
+                      print(k, data.get(k) is True)
+              except Exception:
+                  print('Worker health response invalid')
+          print('Cloudflare deploy credentials configured:',bool(os.getenv('CF_DEPLOY_TOKEN') and os.getenv('CF_ACCOUNT_ID')))
+          for p in ('view.html','history.html','data/payload.enc.json'):
+              status,body=probe('https://shindong73.github.io/-/'+p+'?diagnostic=20261210')
+              print('Pages',p,'HTTP:',status)
+              if p.endswith('.json') and status==200:
+                  try:
+                      obj=json.loads(body)
+                      print('Encrypted feed envelope valid:',obj.get('v')==1 and all(obj.get(k) for k in ('iv','ct','salt')))
+                  except Exception:
+                      print('Encrypted feed envelope invalid')
+          PY
+          python runtime/live_gate.py --probe
