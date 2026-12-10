@@ -79,16 +79,17 @@
     "KBS-f5e6668d20c13e3160a83bc8": "2026-12-10T11:28:52.615687+00:00",
     "JTBC-587c950eb2c13a9d68c45362": "2026-12-10T11:38:44.396878+00:00",
     "JTBC-c15bddb7bb7010f3d4b4d836": "2026-12-10T11:38:44.396878+00:00",
-    "JTBC-4be9ce68b9b2287f8e836f4f": "2026-12-10T11:39:42.957622+00:00"
+    "JTBC-4be9ce68b9b2287f8e836f4f": "2026-12-10T11:39:42.957622+00:00",
+    "JTBC-aa7a499dde4a14345714f90f": "2026-12-10T11:43:50.455760+00:00"
   },
   "ai_budget_v1": {
     "month": "2026-12",
-    "reserved_micro_usd": 1244606,
-    "actual_micro_usd": 236365,
+    "reserved_micro_usd": 1242644,
+    "actual_micro_usd": 236710,
     "requests": 530,
-    "input_tokens": 1841209,
-    "output_tokens": 104030,
-    "settled_requests": 38,
-    "released_micro_usd": 75842
+    "input_tokens": 1844039,
+    "output_tokens": 104154,
+    "settled_requests": 39,
+    "released_micro_usd": 77804
   }
 }
