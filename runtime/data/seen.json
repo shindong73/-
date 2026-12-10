@@ -1,16 +1,17 @@
 {
   "initialized": true,
   "seen": {
-    "JTBC-78403b210b38ec7d42573594": "2026-12-10T10:17:43.063166+00:00"
+    "JTBC-78403b210b38ec7d42573594": "2026-12-10T10:17:43.063166+00:00",
+    "JTBC-011cd150ecdd2e61afe8ce08": "2026-12-10T10:19:15.160309+00:00"
   },
   "ai_budget_v1": {
     "month": "2026-12",
-    "reserved_micro_usd": 1228415,
-    "actual_micro_usd": 220199,
+    "reserved_micro_usd": 1226453,
+    "actual_micro_usd": 220519,
     "requests": 493,
-    "input_tokens": 1721439,
-    "output_tokens": 95681,
-    "settled_requests": 1,
-    "released_micro_usd": 1960
+    "input_tokens": 1724177,
+    "output_tokens": 95773,
+    "settled_requests": 2,
+    "released_micro_usd": 3922
   }
 }
