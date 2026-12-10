@@ -117,3 +117,19 @@ try {
   assert.equal(bad.status,503);
   assert.deepEqual(await bad.json(),{live:false});
 } finally {globalThis.fetch=beforeFetch;}
+
+const {requestHealthCheck}=await import("../minute-dispatch.mjs");
+const alerts=[];
+const throttle=new Map();
+const alertEnv={GITHUB_DISPATCH_TOKEN:"test",CAPTION_LOGS:{
+  async get(k){return throttle.get(k)},
+  async put(k,v,opts){assert.equal(opts.expirationTtl,1800);throttle.set(k,v);}
+}};
+const fakeAlert=async(url,opts)=>{alerts.push({url,opts});return {ok:true,status:204}};
+assert.equal(await requestHealthCheck(alertEnv,fakeAlert,10000000),true);
+assert.equal(await requestHealthCheck(alertEnv,fakeAlert,10001000),false);
+assert.equal(await requestHealthCheck(alertEnv,fakeAlert,12000000),false);
+assert.equal(alerts.length,1);
+assert.ok(alerts[0].url.endsWith("/news-health.yml/dispatches"));
+assert.deepEqual(JSON.parse(alerts[0].opts.body),{ref:"main"});
+console.log("Health alert dispatch and cooldown tests OK");

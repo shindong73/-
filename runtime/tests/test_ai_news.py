@@ -304,3 +304,40 @@ class TestAIReview(unittest.TestCase):
             return self.reply(payload,key)
         related={**old,"title":"정부의 이전 국가 정책 대책 발표"}
         self.assertEqual(review_candidates([self.article],[],{}, {},self.now,reply,earlier_reports=[related])[2],"ok")
+
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_budget_settles_only_confirmed_usage_and_keeps_legacy_reserve(self):
+        legacy=1000000
+        state={"ai_budget_v1":{"month":"2026-12","reserved_micro_usd":legacy,
+            "actual_micro_usd":10000,"requests":100,"input_tokens":500,"output_tokens":50}}
+        saved=[]
+        def reply(payload,key):
+            self.assertGreater(saved[-1],legacy)
+            return self.reply(payload,key)
+        _,_,status=review_candidates([self.article],[],{},state,self.now,reply,
+            persist_reservation=lambda s:saved.append(s["ai_budget_v1"]["reserved_micro_usd"]))
+        b=state["ai_budget_v1"]
+        self.assertEqual(status,"ok")
+        self.assertEqual(b["reserved_micro_usd"],legacy+75)
+        self.assertEqual(b["actual_micro_usd"],10075)
+        self.assertEqual(b["settled_requests"],1)
+        self.assertEqual(b["released_micro_usd"],saved[0]-legacy-75)
+        for usage in (None,{},{"input_tokens":0,"output_tokens":0},
+                      {"input_tokens":-10,"output_tokens":50}):
+            state={}; saved=[]
+            def no_usage(payload,key):
+                r=self.reply(payload,key);r["usage"]=usage;return r
+            _,_,status=review_candidates([self.article],[],{},state,self.now,no_usage,
+                persist_reservation=lambda s:saved.append(s["ai_budget_v1"]["reserved_micro_usd"]))
+            self.assertEqual(status,"ok")
+            self.assertEqual(state["ai_budget_v1"]["reserved_micro_usd"],saved[0])
+            self.assertEqual(state["ai_budget_v1"]["actual_micro_usd"],0)
+
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test"})
+    def test_unusable_response_with_usage_still_settles_without_approving(self):
+        state={}
+        result,_,status=review_candidates([self.article],[],{},state,self.now,
+            lambda *_:{"status":"incomplete","usage":{"input_tokens":500,"output_tokens":100}})
+        self.assertEqual((result,status),([],"request_failed"))
+        self.assertEqual(state["ai_budget_v1"]["reserved_micro_usd"],100)
+        self.assertEqual(state["ai_budget_v1"]["actual_micro_usd"],100)

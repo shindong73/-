@@ -229,7 +229,18 @@ const versionHtml = readFileSync(join(dirname(fileURLToPath(import.meta.url)),
 const expectedVersion=view.match(/const SCRIPT_VERSION = '([A-Za-z0-9_-]+)'/);
 assert.ok(expectedVersion && versionHtml.includes('view.js?v='+expectedVersion[1]),
   'the HTML cache-busting script version and running client version must match');
-const updateStart = view.indexOf('    async function checkClientVersion() {');
+const timeoutStart = view.indexOf('  async function boundedFetch(');
+const timeoutEnd = view.indexOf('  let syncingLog',timeoutStart);
+assert.ok(timeoutStart>0 && timeoutEnd>timeoutStart);
+const createBounded=new Function('fetch',view.slice(timeoutStart,timeoutEnd)+'return boundedFetch;');
+const stuck=createBounded(()=>new Promise(()=>{}));
+await assert.rejects(stuck('test',{},r=>r,5),/timeout/);
+const stuckBody=createBounded(async()=>({text:()=>new Promise(()=>{})}));
+await assert.rejects(stuckBody('test',{},r=>r.text(),5),/timeout/);
+const recovered=createBounded(async()=>({text:async()=>'ok'}));
+assert.equal(await recovered('test',{},r=>r.text(),100),'ok');
+assert.ok(view.includes("boundedFetch('./data/payload.enc.json") && view.includes("boundedFetch(LOG_API"));
+const updateStart = view.indexOf('    let checkingVersion = false;');
 const updateEnd = view.indexOf('    setInterval(checkClientVersion',updateStart);
 assert.ok(updateStart > 0 && updateEnd > updateStart);
 let reloads=0;
@@ -241,7 +252,7 @@ const updateClient=runInNewContext(`(() => {
   return {checkClientVersion,setActive(v){active=v}};
 })()`,{
   Date:DateStub,
-  fetch:async()=>({ok:true,text:async()=>'<script src="./view.js?v='+remoteVersion+'"></script>'}),
+  boundedFetch:async(_url,_opts,read)=>read({ok:true,text:async()=>'<script src="./view.js?v='+remoteVersion+'"></script>'}),
   location:{reload(){reloads++;}}
 });
 await updateClient.checkClientVersion();
