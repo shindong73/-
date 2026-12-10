@@ -3,9 +3,9 @@
   "seen": {},
   "ai_budget_v1": {
     "month": "2026-12",
-    "reserved_micro_usd": 1225803,
+    "reserved_micro_usd": 1228093,
     "actual_micro_usd": 219869,
-    "requests": 491,
+    "requests": 492,
     "input_tokens": 1718676,
     "output_tokens": 95574
   }
