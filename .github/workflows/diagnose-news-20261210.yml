@@ -1,4 +1,4 @@
-name: Read-only news service diagnostics
+name: Read-only deployed Worker verification
 on:
   push:
     branches: [diagnose-news-live-20261210]
@@ -12,122 +12,45 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: Read-only service status
+      - name: Inspect Worker reachability and configuration without exposing credentials
         env:
           LIVE_GATE_SECRET: ${{ secrets.VIEW_PASSPHRASE }}
           CF_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           python - <<'PY'
-          import json, os
+          import json, os, sys, time
           from urllib.request import urlopen, Request
           from urllib.error import HTTPError
-          base='https://shindong-news-minute-trigger.kkireutv.workers.dev'
-          def probe(url):
-              try:
-                  with urlopen(Request(url,headers={'Cache-Control':'no-store','User-Agent':'News-service-diagnostics'}),timeout=12) as r:
-                      return r.status,r.read(200000)
-              except HTTPError as e:
-                  return e.code,b''
-              except Exception as e:
-                  print('Network error:',type(e).__name__)
-                  return None,b''
-          status, body=probe(base+'/health')
-          print('Worker health HTTP:',status)
-          if status==200:
-              try:
-                  data=json.loads(body)
-                  print('Worker version:',data.get('version'))
-                  for k in ('youtube_oauth_configured','github_token_configured','worker_deployed'):
-                      print(k, data.get(k) is True)
-              except Exception:
-                  print('Worker health response invalid')
-          print('Cloudflare deploy credentials configured:',bool(os.getenv('CF_DEPLOY_TOKEN') and os.getenv('CF_ACCOUNT_ID')))
-          for p in ('view.html','history.html','data/payload.enc.json'):
-              status,body=probe('https://shindong73.github.io/-/'+p+'?diagnostic=20261210-token-renewal')
-              print('Pages',p,'HTTP:',status)
-              if p.endswith('.json') and status==200:
-                  try:
-                      obj=json.loads(body)
-                      print('Encrypted feed envelope valid:',obj.get('v')==1 and all(obj.get(k) for k in ('iv','ct','salt')))
-                  except Exception:
-                      print('Encrypted feed envelope invalid')
-          PY
-          python runtime/live_gate.py --probe
-      - name: Verify published history and authenticated encrypted logs
-        env:
-          VIEW_PASSPHRASE: ${{ secrets.VIEW_PASSPHRASE }}
-          VIEW_LABEL: ${{ secrets.VIEW_LABEL }}
-        run: |
-          node --input-type=module <<'JS'
-          import {createHash,pbkdf2Sync,createDecipheriv} from 'node:crypto';
-          const base='https://shindong73.github.io/-/';
-          const api='https://shindong-news-minute-trigger.kkireutv.workers.dev/caption-log';
-          const secret=process.env.VIEW_PASSPHRASE;
-          const fetchSafe=(url,opts={})=>fetch(url,{...opts,signal:AbortSignal.timeout(20000)});
-          const html=await fetchSafe(base+'history.html?probe='+Date.now());
-          const body=await html.text();
-          console.log('History HTML:',html.status,'required elements:',body.includes('id="selected"')&&body.includes('id="status"'));
-          const asset=body.match(/src="(.\/history\.js[^"]*)"/)?.[1];
-          if(asset){const r=await fetchSafe(new URL(asset,base));const js=await r.text();console.log('History JS:',r.status,'bytes:',js.length,'timeout support:',js.includes('fetchJsonWithTimeout'));try{new Function(js);console.log('JS syntax: valid')}catch{console.log('JS syntax: invalid')}}
-          const r=await fetchSafe(base+'data/payload.enc.json?probe='+Date.now());
-          console.log('Encrypted feed HTTP:',r.status);
-          const decrypt=(obj,salt)=>{const raw=Buffer.from(obj.ct,'base64');const key=pbkdf2Sync(secret,salt,210000,32,'sha256');const d=createDecipheriv('aes-256-gcm',key,Buffer.from(obj.iv,'base64'));d.setAuthTag(raw.subarray(-16));return JSON.parse(Buffer.concat([d.update(raw.subarray(0,-16)),d.final()]));};
-          if(r.ok){try{const obj=await r.json();const data=decrypt(obj,Buffer.from(obj.salt,'base64'));console.log('Feed decryption: OK; selected count:',data.delivery_log?.length||0,'rejected count:',data.rejection_log?.length||0,'active count:',data.items?.length||0)}catch{console.log('Feed decryption: FAILED')}}
-          try{const p=await fetchSafe(api,{method:'OPTIONS',headers:{Origin:'https://shindong73.github.io','Access-Control-Request-Method':'GET','Access-Control-Request-Headers':'authorization'}});console.log('Log preflight HTTP:',p.status,'CORS origin:',p.headers.get('access-control-allow-origin'),'headers:',p.headers.get('access-control-allow-headers'));const a=await fetchSafe(api,{headers:{Origin:'https://shindong73.github.io',Authorization:'Bearer '+createHash('sha256').update(secret).digest('hex')}});console.log('Authenticated central logs HTTP:',a.status,'CORS origin:',a.headers.get('access-control-allow-origin'));if(a.ok){const x=await a.json();let valid=0;for(const e of x.entries||[]){try{decrypt(e,Buffer.from('obs-caption-log-v1'));valid++}catch{}}console.log('Central logs count:',x.entries?.length||0,'decryptable:',valid)}}catch(e){console.log('Central log probe failed:',e.name)}
-          JS
-      - name: Audit existing operational state and run mocked regression tests
-        env:
-          VIEW_PASSPHRASE: ${{ secrets.VIEW_PASSPHRASE }}
-          VIEW_LABEL: ${{ secrets.VIEW_LABEL }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          GH_TOKEN: ${{ github.token }}
-          CF_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set -e
-          echo "Audited main commit: $(git rev-parse HEAD)"
-          if [ -n "$OPENAI_API_KEY" ]; then echo "OpenAI key configured: yes"; else echo "OpenAI key configured: no"; fi
-          # Restore privately, summarize numeric metrics only, and remove plaintext.
-          node runtime/scripts/secure_payload.mjs restore
-          python - <<'PY'
-          import json,sys
-          from pathlib import Path
           sys.path.insert(0,'runtime')
-          import collector as c
-          p=Path('runtime/private/payload.json')
-          x=json.loads(p.read_text())
-          for k in ('last_scan_at','last_live_scan_at','last_news_source_success_at'):
-              print(k+':',x.get(k))
-          d=x.get('selection_diagnostics',{})
-          for k in ('rss_sources_ok','eligible_feed_articles','candidate_articles','newly_selected','ai_status'):
-              print(k+':',d.get(k))
-          print('Last recorded collection errors:',len(x.get('last_check_errors',[])))
-          print('Encrypted selected history count:',len(x.get('delivery_log',[])))
-          print('Configured live RSS route count:',len(c.NEWS_FEEDS)+len(c.FOCUSED_FEEDS)+len(c.ETHICS_FEEDS)+len(c.PRESIDENT_FEEDS)+len(c.WARNING_FEEDS)+len(c.DISASTER_FEEDS)+2)
-          print('RSS wave size:',c.RSS_WORKERS)
-          p.unlink()
-          PY
-          gh api repos/shindong73/-/actions/workflows/refresh.yml --jq '"Production workflow state: "+.state'
-          python - <<'PY'
-          import json,os
-          from urllib.request import Request,urlopen
-          from urllib.error import HTTPError
+          from live_gate import broadcast_status
+          base='https://shindong-news-minute-trigger.kkireutv.workers.dev'
           try:
-              url='https://api.cloudflare.com/client/v4/accounts/'+os.environ['CF_ACCOUNT_ID']+'/workers/scripts/shindong-news-minute-trigger/schedules'
-              with urlopen(Request(url,headers={'Authorization':'Bearer '+os.environ['CF_DEPLOY_TOKEN']}),timeout=12) as r:
+              with urlopen(Request(base+'/health?probe='+str(time.time()),headers={'Cache-Control':'no-store','User-Agent':'News-service-diagnostics'}),timeout=12) as r:
                   d=json.load(r)
-                  print('Minute cron configured:', '* * * * *' in json.dumps(d.get('result')))
-          except Exception as e: print('Cron configuration check failed:',type(e).__name__)
+                  print('Worker health HTTP:',r.status)
+                  print('Version:',d.get('version'))
+                  for k in ['youtube_oauth_configured','github_token_configured','worker_deployed']:
+                      print(k,d.get(k))
+          except HTTPError as e:
+              print('Worker health HTTP:',e.code)
+          except Exception as e: print('Worker health network error:',type(e).__name__)
+          status=broadcast_status(report=True)
+          print('Authenticated gate status:',status)
+          endpoint='https://api.cloudflare.com/client/v4/accounts/'+os.environ['CF_ACCOUNT_ID']+'/workers/scripts/shindong-news-minute-trigger'
+          for path in ['/settings','/subdomain','/deployments','/schedules']:
+              try:
+                  with urlopen(Request(endpoint+path,headers={'Authorization':'Bearer '+os.environ['CF_DEPLOY_TOKEN']}),timeout=15) as r:
+                      d=json.load(r).get('result',{})
+                      print('CF',path,'HTTP:',r.status)
+                      if path=='/settings':
+                          print('Binding names/types:',[(b.get('name'),b.get('type')) for b in d.get('bindings',[])])
+                      if path=='/subdomain':
+                          print('workers.dev enabled:',d.get('enabled'),'previews enabled:',d.get('previews_enabled'))
+                      if path=='/schedules':
+                          print('Minute cron configured:','* * * * *' in json.dumps(d))
+                      if path=='/deployments':
+                          print('Deployment count:',len(d.get('deployments',[])) if isinstance(d,dict) else len(d))
+              except HTTPError as e: print('CF',path,'HTTP:',e.code)
+              except Exception as e: print('CF',path,'error:',type(e).__name__)
           PY
-          # Production credentials not available to test processes. Tests use fake feeds and model responses.
-          unset OPENAI_API_KEY VIEW_PASSPHRASE VIEW_LABEL GH_TOKEN CF_DEPLOY_TOKEN CF_ACCOUNT_ID
-          python -m unittest discover -s runtime/tests -v
-          node --check runtime/scripts/secure_payload.mjs
-          node --check runtime/web/view.js
-          node runtime/tests/test_view_editorial.mjs
-          node runtime/tests/test_view_schedule.mjs
-          node runtime/tests/test_history_csv.mjs
-          node --check runtime/web/history.js
-          node runtime/tests/test_secure_payload.mjs
-          node cloudflare/tests/test-minute-dispatch.mjs
