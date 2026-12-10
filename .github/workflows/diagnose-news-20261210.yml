@@ -52,3 +52,25 @@ jobs:
                       print('Encrypted feed envelope invalid')
           PY
           python runtime/live_gate.py --probe
+      - name: Verify published history and authenticated encrypted logs
+        env:
+          VIEW_PASSPHRASE: ${{ secrets.VIEW_PASSPHRASE }}
+          VIEW_LABEL: ${{ secrets.VIEW_LABEL }}
+        run: |
+          node --input-type=module <<'JS'
+          import {createHash,pbkdf2Sync,createDecipheriv} from 'node:crypto';
+          const base='https://shindong73.github.io/-/';
+          const api='https://shindong-news-minute-trigger.kkireutv.workers.dev/caption-log';
+          const secret=process.env.VIEW_PASSPHRASE;
+          const fetchSafe=(url,opts={})=>fetch(url,{...opts,signal:AbortSignal.timeout(20000)});
+          const html=await fetchSafe(base+'history.html?probe='+Date.now());
+          const body=await html.text();
+          console.log('History HTML:',html.status,'required elements:',body.includes('id="selected"')&&body.includes('id="status"'));
+          const asset=body.match(/src="(.\/history\.js[^"]*)"/)?.[1];
+          if(asset){const r=await fetchSafe(new URL(asset,base));const js=await r.text();console.log('History JS:',r.status,'bytes:',js.length,'timeout support:',js.includes('fetchJsonWithTimeout'));try{new Function(js);console.log('JS syntax: valid')}catch{console.log('JS syntax: invalid')}}
+          const r=await fetchSafe(base+'data/payload.enc.json?probe='+Date.now());
+          console.log('Encrypted feed HTTP:',r.status);
+          const decrypt=(obj,salt)=>{const raw=Buffer.from(obj.ct,'base64');const key=pbkdf2Sync(secret,salt,210000,32,'sha256');const d=createDecipheriv('aes-256-gcm',key,Buffer.from(obj.iv,'base64'));d.setAuthTag(raw.subarray(-16));return JSON.parse(Buffer.concat([d.update(raw.subarray(0,-16)),d.final()]));};
+          if(r.ok){try{const obj=await r.json();const data=decrypt(obj,Buffer.from(obj.salt,'base64'));console.log('Feed decryption: OK; selected count:',data.delivery_log?.length||0,'rejected count:',data.rejection_log?.length||0,'active count:',data.items?.length||0)}catch{console.log('Feed decryption: FAILED')}}
+          try{const p=await fetchSafe(api,{method:'OPTIONS',headers:{Origin:'https://shindong73.github.io','Access-Control-Request-Method':'GET','Access-Control-Request-Headers':'authorization'}});console.log('Log preflight HTTP:',p.status,'CORS origin:',p.headers.get('access-control-allow-origin'),'headers:',p.headers.get('access-control-allow-headers'));const a=await fetchSafe(api,{headers:{Origin:'https://shindong73.github.io',Authorization:'Bearer '+createHash('sha256').update(secret).digest('hex')}});console.log('Authenticated central logs HTTP:',a.status,'CORS origin:',a.headers.get('access-control-allow-origin'));if(a.ok){const x=await a.json();let valid=0;for(const e of x.entries||[]){try{decrypt(e,Buffer.from('obs-caption-log-v1'));valid++}catch{}}console.log('Central logs count:',x.entries?.length||0,'decryptable:',valid)}}catch(e){console.log('Central log probe failed:',e.name)}
+          JS
