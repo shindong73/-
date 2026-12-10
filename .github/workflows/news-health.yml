@@ -1,0 +1,36 @@
+name: News service health
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17,47 * * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/news-health.yml']
+permissions:
+  contents: read
+concurrency:
+  group: news-service-health
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify live-gate authentication without RSS or OpenAI
+        env:
+          LIVE_GATE_SECRET: ${{ secrets.VIEW_PASSPHRASE }}
+        run: |
+          python - <<'PY'
+          import sys,time
+          sys.path.insert(0,"runtime")
+          from live_gate import broadcast_status
+          for attempt in range(2):
+              live=broadcast_status(report=True)
+              if live is not None:
+                  print("News service authentication OK (live)" if live else "News service authentication OK (offline)")
+                  raise SystemExit(0)
+              if attempt==0: time.sleep(5)
+          print("::error::News service authentication failed twice. Check Google OAuth and Cloudflare Worker configuration. RSS and OpenAI remain blocked.")
+          raise SystemExit(1)
+          PY

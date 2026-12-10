@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const SCRIPT_VERSION = 'ai-live-news-20261205-duration50';
+  const SCRIPT_VERSION = 'ai-live-news-20261210-recovery';
   const DISPLAY_MS = 50000;
   // Smart start-to-start gap. High-impact national decisions should not
   // become stale during a fixed 12-minute wait. Never overlap 50s captions.
@@ -54,6 +54,20 @@
   // Fixed first-party Cloudflare endpoint; never send credentials to query-provided hosts.
   const LOG_API = new URLSearchParams(location.search).get('logApi') === 'off'
     ? '' : 'https://shindong-news-minute-trigger.kkireutv.workers.dev/caption-log';
+  // Bound both headers and body; a stuck network request must never lock the ticker.
+  async function boundedFetch(url, options = {}, read = r => r, timeoutMs = 10000) {
+    const controller = new AbortController();
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {controller.abort(); reject(new Error('Network timeout'));}, timeoutMs);
+    });
+    try {
+      return await Promise.race([timeout, (async () => {
+        const response = await fetch(url, {...options, signal:controller.signal});
+        return await read(response);
+      })()]);
+    } finally {clearTimeout(timer);}
+  }
   let syncingLog = false;
   let captionKeyPromise = null;
   let authHashPromise = null;
@@ -127,7 +141,7 @@
         };
         const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},
           await captionKey(),new TextEncoder().encode(JSON.stringify(event))));
-        const response=await fetch(LOG_API,{
+        const response=await boundedFetch(LOG_API,{
           method:'POST',mode:'cors',cache:'no-store',
           headers:{'Content-Type':'application/json','Authorization':'Bearer '+await authHash()},
           body:JSON.stringify({id,started_at:row.started_at,v:1,iv:toB64(iv),ct:toB64(ct)})
@@ -443,9 +457,10 @@
       if (polling) return;
       polling = true;
       try {
-        const r = await fetch('./data/payload.enc.json?v=' + Date.now(), {cache:'no-store'});
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        const raw = await r.text();
+        const raw = await boundedFetch('./data/payload.enc.json?v=' + Date.now(), {cache:'no-store'}, async r => {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return await r.text();
+        });
         // A queued caption can become eligible without a new feed update;
         // keep checking even when encrypted payload bytes do not change.
         if (raw === lastPayload && !DIAGNOSE) { next(); return; }
@@ -453,7 +468,6 @@
         if (!Array.isArray(data.items) || typeof data.label !== 'string') throw new Error('Invalid message');
         label.textContent = data.label;
         fitLabel();
-        lastPayload = raw;
         lastLiveScanAt = Date.parse(data.last_live_scan_at);
         liveSessionStartedAt = Date.parse(data.live_session_started_at);
         if (DIAGNOSE) {
@@ -507,6 +521,7 @@
           }
         }
         for (const item of data.items) offer(item);
+        lastPayload = raw;
         next();
       } catch (error) {
         // The real OBS overlay remains blank on error to avoid misreporting;
@@ -525,14 +540,16 @@
     // A long-running OBS browser source does not automatically reload
     // JavaScript after GitHub Pages deploys a new client. Check the tiny HTML
     // shell occasionally and reload ONLY while no caption is actively shown.
+    let checkingVersion = false;
     async function checkClientVersion() {
-      if (active) return;
+      if (active || checkingVersion) return;
+      checkingVersion = true;
       try {
-        const r = await fetch('./view.html?version-check=' + Date.now(), {cache:'no-store'});
-        if (!r.ok) return;
-        const match = (await r.text()).match(/view\.js\?v=([A-Za-z0-9_-]+)/);
-        if (match && match[1] !== SCRIPT_VERSION) location.reload();
+        const html = await boundedFetch('./view.html?version-check=' + Date.now(), {cache:'no-store'}, async r => r.ok ? await r.text() : '');
+        const match = html.match(/view\.js\?v=([A-Za-z0-9_-]+)/);
+        if (!active && match && match[1] !== SCRIPT_VERSION) location.reload();
       } catch (_) { /* Network issues must never interrupt a live caption. */ }
+      finally { checkingVersion = false; }
     }
     setInterval(checkClientVersion, 5 * 60 * 1000);
   } else if (DIAGNOSE && password) {

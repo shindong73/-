@@ -52,7 +52,32 @@ async function requestCollection(env, fetcher = fetch, task = "live") {
   console.log("Dispatched GitHub news collection: HTTP " + response.status);
 }
 
-export { requestCollection, isBroadcastLive };
+// On a cron error, request an independent authenticated health check.
+// Throttle with the existing KV namespace; no additional writes in normal operation.
+const HEALTH_DISPATCH_URL = "https://api.github.com/repos/shindong73/-/actions/workflows/news-health.yml/dispatches";
+const HEALTH_THROTTLE_KEY = "health:alert-cooldown-v1";
+let lastHealthDispatchAt = 0;
+async function requestHealthCheck(env, fetcher=fetch, now=Date.now()) {
+  if (lastHealthDispatchAt && now-lastHealthDispatchAt < 30*60000) return false;
+  const token=String(env.GITHUB_DISPATCH_TOKEN || "").trim();
+  if (!token) return false;
+  const kv=env.CAPTION_LOGS;
+  if (kv?.get) {
+    try {if(await kv.get(HEALTH_THROTTLE_KEY)) return false;} catch (_) {}
+  }
+  const response=await fetcher(HEALTH_DISPATCH_URL,{
+    method:"POST",headers:{"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json",
+      "Content-Type":"application/json","X-GitHub-Api-Version":"2026-03-10","User-Agent":"korean-obs-news-health"},
+    body:JSON.stringify({ref:"main"})
+  });
+  if(!response.ok) throw new Error("Health workflow dispatch HTTP "+response.status);
+  lastHealthDispatchAt=now;
+  if(kv?.put) {
+    try {await kv.put(HEALTH_THROTTLE_KEY,"1",{expirationTtl:1800});} catch (_) {}
+  }
+  return true;
+}
+export { requestCollection, isBroadcastLive, requestHealthCheck };
 
 
 /**
@@ -139,9 +164,11 @@ export default {
     ctx.waitUntil((async()=>{
       if (!await isBroadcastLive(env)) { console.log("YouTube offline; skip collection"); return; }
       await requestCollection(env, fetch, "ai_live");
-    })().catch(err => {
-      // Only disclose a sanitized status or local error; never log auth data.
+    })().catch(async err => {
+      // Do not start collection if the live check or dispatch failed.
       console.error("OBS GitHub dispatch error:", err instanceof Error ? err.message : "unknown");
+      try { await requestHealthCheck(env); }
+      catch (_) { console.error("Independent health check could not be dispatched"); }
       throw err;
     }));
   },
@@ -162,7 +189,7 @@ export default {
       // Read-only diagnostics; this endpoint never triggers GitHub Actions.
       return new Response(JSON.stringify({
         service:"OBS News Cron Trigger",
-        version:"2026-12-01-live-aware-v2",
+        version:"2026-12-10-resilient-v3",
         youtube_oauth_configured:!!(env?.YOUTUBE_CLIENT_ID && env?.YOUTUBE_CLIENT_SECRET && env?.YOUTUBE_REFRESH_TOKEN),
         worker_deployed:true,
         github_token_configured:!!String(env?.GITHUB_DISPATCH_TOKEN || "").trim(),

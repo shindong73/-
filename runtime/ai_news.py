@@ -277,13 +277,20 @@ def review_candidates(news, history, seen, state, current, request=call_model, *
         persist_reservation(state)
     try:
         response = request(payload, key)
-        usage = response.get("usage") or {}
-        n, m = int(usage.get("input_tokens",0)), int(usage.get("output_tokens",0))
-        budget["input_tokens"] += n
-        budget["output_tokens"] += m
-        actual = math.ceil(n*INPUT_MICRO_USD_PER_TOKEN+m*OUTPUT_MICRO_USD_PER_TOKEN)
-        budget["actual_micro_usd"] += actual
-        budget["reserved_micro_usd"] += max(0,actual-reserve)
+        # Only release this request's unused reservation on authoritative usage.
+        # Missing/invalid usage or a lost response retains the entire reservation.
+        # Historical reservations cannot be safely reconstructed from totals.
+        usage = response.get("usage")
+        if isinstance(usage, dict):
+            n, m = usage.get("input_tokens"), usage.get("output_tokens")
+            if type(n) is int and n > 0 and type(m) is int and m >= 0:
+                budget["input_tokens"] += n
+                budget["output_tokens"] += m
+                actual = math.ceil(n*INPUT_MICRO_USD_PER_TOKEN+m*OUTPUT_MICRO_USD_PER_TOKEN)
+                budget["actual_micro_usd"] += actual
+                budget["reserved_micro_usd"] += actual-reserve
+                budget["settled_requests"] = budget.get("settled_requests",0)+1
+                budget["released_micro_usd"] = budget.get("released_micro_usd",0)+max(0,reserve-actual)
         decisions = parse_response(response, [x["id"] for x in batch])
     except Exception:
         budget["retry_after"] = (current + timedelta(minutes=5)).isoformat()
