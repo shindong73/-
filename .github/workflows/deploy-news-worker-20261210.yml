@@ -1,0 +1,49 @@
+name: Deploy updated news Worker once
+on:
+  push:
+    branches: [deploy-news-worker-20261210]
+    paths: ['.github/workflows/deploy-news-worker-20261210.yml']
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f1e9a9eaaa39edf42e67fa61108289e9899a6534
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test Worker and deploy preserving existing configuration
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -e
+          node cloudflare/tests/test-minute-dispatch.mjs
+          npx --yes wrangler@4 deploy --config cloudflare/wrangler.toml --keep-vars
+      - name: Verify deployed Worker and authenticated channel status
+        env:
+          LIVE_GATE_SECRET: ${{ secrets.VIEW_PASSPHRASE }}
+        run: |
+          python - <<'PY'
+          import json,sys,time
+          from urllib.request import urlopen
+          sys.path.insert(0,'runtime')
+          from live_gate import broadcast_status
+          for i in range(5):
+              try:
+                  with urlopen('https://shindong-news-minute-trigger.kkireutv.workers.dev/health',timeout=10) as r:
+                      data=json.load(r)
+                  if data.get('version')=='2026-12-10-resilient-v3' and data.get('youtube_oauth_configured') and data.get('github_token_configured'):
+                      status=broadcast_status(report=True)
+                      if status is not None:
+                          print('New Worker version, OAuth and GitHub token configuration verified; channel:', 'live' if status else 'offline')
+                          break
+              except Exception as e: print('Probe:',type(e).__name__)
+              time.sleep(4)
+          else:
+              raise SystemExit('Updated Worker could not be verified')
+          PY
