@@ -81,6 +81,8 @@ jobs:
           TASK: ${{ inputs.task || 'deploy' }}
           MANUAL_TEXT: ${{ inputs.caption_text || '' }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+          NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
           LIVE_GATE_SECRET: ${{ secrets.VIEW_PASSPHRASE }}
         run: |
           case "$TASK" in
