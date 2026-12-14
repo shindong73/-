@@ -59,10 +59,14 @@ NEWS_FEEDS = {
 JTBC_BACKUP = "https://fs.jtbc.co.kr/RSS/newsflash.xml"
 MBC_DIRECT_POLITICS_RSS = "https://imnews.imbc.com/rss/news/news_01.xml"
 JTBC_DIRECT_POLITICS_RSS = "https://news-ex.jtbc.co.kr/v1/get/rss/section/10"
-# Yonhap official RSS requires permission for commercial use; not enabled.
+# Official Yonhap feeds. Commercial RSS use requires prior written permission:
+# https://www.yna.co.kr/rss/index
+YONHAP_DIRECT_POLITICS_RSS = "https://www.yna.co.kr/rss/politics.xml"
+YONHAP_DIRECT_LATEST_RSS = "https://www.yna.co.kr/rss/news.xml"
 DIRECT_RSS_FEEDS = [
     ("JTBC", NEWS_FEEDS["JTBC"]), ("JTBC", JTBC_BACKUP),
     ("JTBC", JTBC_DIRECT_POLITICS_RSS), ("MBC", MBC_DIRECT_POLITICS_RSS),
+    ("연합뉴스", YONHAP_DIRECT_POLITICS_RSS), ("연합뉴스", YONHAP_DIRECT_LATEST_RSS),
 ]
 PUBLISHER_DOMAINS = {
     "KBS": "kbs.co.kr", "MBC": "imbc.com",
