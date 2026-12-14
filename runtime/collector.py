@@ -58,6 +58,21 @@ NEWS_FEEDS = {
 }
 JTBC_BACKUP = "https://fs.jtbc.co.kr/RSS/newsflash.xml"
 MBC_DIRECT_POLITICS_RSS = "https://imnews.imbc.com/rss/news/news_01.xml"
+JTBC_DIRECT_POLITICS_RSS = "https://news-ex.jtbc.co.kr/v1/get/rss/section/10"
+# Yonhap official RSS requires permission for commercial use; not enabled.
+DIRECT_RSS_FEEDS = [
+    ("JTBC", NEWS_FEEDS["JTBC"]), ("JTBC", JTBC_BACKUP),
+    ("JTBC", JTBC_DIRECT_POLITICS_RSS), ("MBC", MBC_DIRECT_POLITICS_RSS),
+]
+PUBLISHER_DOMAINS = {
+    "KBS": "kbs.co.kr", "MBC": "imbc.com",
+    "JTBC": "jtbc.co.kr", "연합뉴스": "yna.co.kr",
+}
+
+def publisher_matches(source: str, link: str) -> bool:
+    host = (urlparse(link).hostname or "").lower()
+    expected = PUBLISHER_DOMAINS.get(source)
+    return bool(expected and (host == expected or host.endswith("." + expected)))
 JTBC_POLITICS_SEARCH = "https://news.google.com/rss/search?" + urlencode({
     "q": "site:news.jtbc.co.kr (대통령 OR 국회 OR 민주당 OR 국민의힘 OR 특검 OR 정치 OR 계엄 OR 최교진 OR 최민희 OR 정청래 OR 장관 OR 법사위 OR 청문보고서 OR 인사청문 OR 법무 OR 윤리심판원 OR 중징계 OR 당원권 OR 발탁 OR 사퇴) when:6h",
     "hl": "ko", "gl": "KR", "ceid": "KR:ko"
@@ -1238,13 +1253,18 @@ class AuditedRSS(list):
         self.rejections = rejections
 
 
-def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[dict]:
-    optional_direct = url in {JTBC_BACKUP, NEWS_FEEDS["JTBC"], MBC_DIRECT_POLITICS_RSS}
+def fetch_rss(source: str, url: str, current: datetime, settings: dict, *, root=None) -> list[dict]:
+    optional_direct = (source, url) in DIRECT_RSS_FEEDS
     ai_mode = bool(settings.get("_ai_mode"))
-    root = ET.fromstring(get_url(
-        url, attempts=1 if ai_mode or optional_direct else 2,
-        timeout=6 if optional_direct else 12
-    ))
+    google_discovery = root is None and ("news.google.com" in url or source == "KBS" or
+        (source == "MBC" and "imnews.imbc.com" not in url))
+    if root is None:
+        root = ET.fromstring(get_url(
+            url, attempts=1 if ai_mode or optional_direct else 2,
+            timeout=6 if optional_direct else 12
+        ))
+    if optional_direct and root.tag.rsplit("}", 1)[-1].lower() not in ("rss", "feed", "rdf"):
+        raise ValueError("Direct feed did not return RSS or Atom")
     items = []
     counters = {"raw": 0, "excluded": 0, "priority_rejected": 0,
                 "politics": 0, "stale": 0, "recent": 0, "source": 0,
@@ -1275,16 +1295,13 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
                 url_value = (node.get("href") or node.text or "").strip()
         if not url_value.startswith("https://"):
             return
-        if ("news.google.com" in url or source == "KBS" or
-                (source == "MBC" and "imnews.imbc.com" not in url)):
+        if google_discovery:
             source_name = (entry.findtext("source") or "").strip().upper()
             expected = ("연합뉴스", "YONHAP") if source == "연합뉴스" else (source,)
             if not any(name in source_name for name in expected):
                 return
         else:
-            host = (urlparse(url_value).hostname or "").lower()
-            expected_host = "imbc.com" if source == "MBC" else "jtbc.co.kr"
-            if host != expected_host and not host.endswith("." + expected_host):
+            if not publisher_matches(source, url_value):
                 return
         rejections.append({
             "id": source + "-" + hashlib.sha256(
@@ -1359,17 +1376,15 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
                 link = (node.get("href") or node.text or "").strip()
         if not link.startswith("https://"):
             continue
-        if "news.google.com" in url or source == "KBS" or (source == "MBC" and "imnews.imbc.com" not in url):
+        if google_discovery:
             # Google News is discovery, so the original publisher must match.
             source_name = (item.findtext("source") or "").strip().upper()
             expected_names = ("연합뉴스", "YONHAP") if source == "연합뉴스" else (source,)
             if not any(name in source_name for name in expected_names):
                 continue
         else:
-            # The JTBC first-party RSS must point to an actual JTBC article.
-            host = (urlparse(link).hostname or "").lower()
-            expected = "imbc.com" if source == "MBC" else "jtbc.co.kr"
-            if not (host == expected or host.endswith("." + expected)):
+            # Direct RSS and Naver results must point to an approved publisher.
+            if not publisher_matches(source, link):
                 continue
         counters["source"] += 1
         rewritten = warning_title or (title if ai_mode else rewrite_headline(title))
@@ -1401,6 +1416,58 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict) -> list[
           f"eligible={len(items)} youngest_age_min={youngest}")
     return AuditedRSS(items, rejections)
 
+
+def naver_enabled() -> bool:
+    return bool(os.getenv("NAVER_CLIENT_ID", "").strip() and
+                os.getenv("NAVER_CLIENT_SECRET", "").strip())
+
+def fetch_naver_news(query: str, current: datetime, settings: dict) -> list[dict]:
+    """Official search API with original publisher and publication checks."""
+    endpoint = "https://openapi.naver.com/v1/search/news.json?" + urlencode({
+        "query": query, "display": 100, "sort": "date"
+    })
+    request = Request(endpoint, headers={
+        "X-Naver-Client-Id": os.environ["NAVER_CLIENT_ID"].strip(),
+        "X-Naver-Client-Secret": os.environ["NAVER_CLIENT_SECRET"].strip(),
+        "Accept": "application/json",
+    })
+    with urlopen(request, timeout=8) as response:
+        data = json.loads(response.read(4_000_000))
+    if not isinstance(data.get("items"), list):
+        raise ValueError("Naver did not return a news result list")
+    roots = {source: ET.Element("rss") for source in PUBLISHER_DOMAINS}
+    for article in data["items"]:
+        if not isinstance(article, dict):
+            continue
+        link = str(article.get("originallink") or "")
+        if not link.startswith("https://"):
+            continue
+        source = next((x for x in roots if publisher_matches(x, link)), None)
+        if source is None:
+            continue
+        item = ET.SubElement(roots[source], "item")
+        for tag, value in (("title", article.get("title")), ("link", link),
+                           ("pubDate", article.get("pubDate"))):
+            ET.SubElement(item, tag).text = str(value or "")
+    items, rejections = [], []
+    for source, root in roots.items():
+        if not len(root):
+            continue
+        result = fetch_rss(source, endpoint, current, settings, root=root)
+        items.extend(result)
+        rejections.extend(result.rejections)
+    return AuditedRSS(items, rejections)
+
+def live_request_groups(current: datetime, ai_mode: bool) -> list[list[tuple[str, str]]]:
+    """Keep direct feeds independent; rotate expensive Google specialist searches."""
+    general = [(source, url) for source, url in NEWS_FEEDS.items() if "news.google.com" in url]
+    general.append(("JTBC", JTBC_POLITICS_SEARCH))
+    if not ai_mode:
+        return [list(NEWS_FEEDS.items()) + FOCUSED_FEEDS + ETHICS_FEEDS +
+                PRESIDENT_FEEDS + WARNING_FEEDS + [("JTBC", JTBC_BACKUP), ("JTBC", JTBC_POLITICS_SEARCH)]]
+    minute = int(current.timestamp() // 60)
+    specialist = [FOCUSED_FEEDS, ETHICS_FEEDS, PRESIDENT_FEEDS, DISASTER_FEEDS]
+    return [DIRECT_RSS_FEEDS, general + WARNING_FEEDS, specialist[minute % len(specialist)]]
 
 def fetch_quakes(current: datetime, settings: dict) -> list[dict]:
     """Retired USGS ingestion: never make network requests or issue live quake alerts."""
@@ -1613,41 +1680,55 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
         new.append(make_manual(current, custom_text))
     elif mode == "live":
         news = []
-        # Query independent sources in parallel: a failing RSS URL cannot
-        # delay all other sources. Each original publisher is still verified.
-        requests = [(source, url) for source, url in NEWS_FEEDS.items()]
-        requests += FOCUSED_FEEDS
-        requests += ETHICS_FEEDS
-        requests += PRESIDENT_FEEDS
-        requests += WARNING_FEEDS
-        if ai_mode:
-            requests += DISASTER_FEEDS
-        requests += [("JTBC", JTBC_BACKUP), ("JTBC", JTBC_POLITICS_SEARCH)]
-        # MBC direct feed currently delivers malformed XML; no longer block
-        # the rest of collection waiting for its repeated parse failure.
-        # USGS is permanently disabled: no earthquake API fetch or dispatch.
-        # Continue collecting national news and verified civil-defense warnings.
-        # A live check authorizes one wave with no queued work or HTTP retry.
-        # Checking each wave also keeps a full day of minute polls within the
-        # default YouTube API quota at the current number of feeds.
-        wave_size = RSS_WORKERS if ai_mode else len(requests)
-        with ThreadPoolExecutor(max_workers=RSS_WORKERS) as pool:
-            for start in range(0, len(requests), wave_size):
-                if ai_mode and not is_live():
-                    print("Broadcast offline or unverifiable; stop RSS collection and skip OpenAI.")
-                    return prev
-                futures = {
-                    pool.submit(fetch_rss, source, url, current, settings): source
-                    for source, url in requests[start:start + wave_size]
-                }
+        # Independent provider waves; Google rate limits must not block direct RSS.
+        groups = live_request_groups(current, ai_mode)
+        if ai_mode and naver_enabled():
+            if not is_live():
+                print("Broadcast offline or unverifiable; stop RSS collection and skip OpenAI.")
+                return prev
+            queries = ("대통령", "국회", "정부", "정치", "특검", "장관")
+            offset = 2 * (int(current.timestamp() // 60) % 3)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [pool.submit(fetch_naver_news, q, current, settings)
+                           for q in queries[offset:offset + 2]]
                 for future in as_completed(futures):
                     try:
                         fetched = future.result()
                         news.extend(fetched)
-                        rejected_now.extend(getattr(fetched, "rejections", []))
+                        rejected_now.extend(fetched.rejections)
                         news_source_successes += 1
                     except Exception as exc:
-                        failures.append(f"{futures[future]} feed error: {exc}")
+                        failures.append("Naver search error: " + str(exc))
+        google_throttled = False
+        with ThreadPoolExecutor(max_workers=RSS_WORKERS) as pool:
+            for requests in groups:
+                is_google_group = all("news.google.com" in url for _, url in requests)
+                if ai_mode and is_google_group and google_throttled:
+                    continue
+                wave_size = RSS_WORKERS if ai_mode else len(requests)
+                for start in range(0, len(requests), wave_size):
+                    if ai_mode and is_google_group and google_throttled:
+                        break
+                    if ai_mode and not is_live():
+                        print("Broadcast offline or unverifiable; stop RSS collection and skip OpenAI.")
+                        return prev
+                    futures = {
+                        pool.submit(fetch_rss, source, url, current, settings): (source, url)
+                        for source, url in requests[start:start + wave_size]
+                    }
+                    for future in as_completed(futures):
+                        source, url = futures[future]
+                        try:
+                            fetched = future.result()
+                            news.extend(fetched)
+                            rejected_now.extend(getattr(fetched, "rejections", []))
+                            news_source_successes += 1
+                        except Exception as exc:
+                            failures.append(f"{source} feed error: {exc}")
+                            if "news.google.com" in url and "429" in str(exc):
+                                google_throttled = True
+                if ai_mode and google_throttled:
+                    print("Google RSS rate limited; remaining Google requests deferred this poll.")
         eligible_feed_articles = len(news)
         if ai_mode:
             from ai_news import review_candidates
