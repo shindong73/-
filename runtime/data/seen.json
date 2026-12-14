@@ -73,16 +73,17 @@
     "JTBC-5339ca3d31b53c966d658ae5": "2026-12-14T14:09:45.844068+00:00",
     "연합뉴스-56333f71ea07da05155910c0": "2026-12-14T14:14:43.136319+00:00",
     "JTBC-16e64b9fb5175788db51977a": "2026-12-14T14:15:57.215183+00:00",
-    "JTBC-a1b0f68978cf64f52d00c8d0": "2026-12-14T14:15:57.215183+00:00"
+    "JTBC-a1b0f68978cf64f52d00c8d0": "2026-12-14T14:15:57.215183+00:00",
+    "연합뉴스-1a78ca32f930af1d720b5547": "2026-12-14T14:22:42.787466+00:00"
   },
   "ai_budget_v1": {
     "month": "2026-12",
-    "reserved_micro_usd": 1278446,
-    "actual_micro_usd": 270391,
+    "reserved_micro_usd": 1276607,
+    "actual_micro_usd": 270673,
     "requests": 630,
-    "input_tokens": 2105619,
-    "output_tokens": 119118,
-    "settled_requests": 138,
-    "released_micro_usd": 266302
+    "input_tokens": 2107875,
+    "output_tokens": 119229,
+    "settled_requests": 139,
+    "released_micro_usd": 268141
   }
 }
