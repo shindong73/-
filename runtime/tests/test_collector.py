@@ -17,7 +17,7 @@ class CollectorTests(unittest.TestCase):
     @patch("ai_news.review_candidates")
     @patch("collector.fetch_rss", return_value=[])
     def test_ai_rss_stops_before_first_or_later_wave(self, fetch, review):
-        for statuses, requests in (([False], 0), ([True, False], collector.RSS_WORKERS)):
+        for statuses, requests in (([False], 0), ([True, False], len(collector.DIRECT_RSS_FEEDS))):
             with self.subTest(statuses=statuses), patch("collector.is_live", side_effect=statuses):
                 fetch.reset_mock()
                 collector.run("live")
