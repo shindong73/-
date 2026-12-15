@@ -102,6 +102,7 @@
     "input_tokens": 2204936,
     "output_tokens": 126291,
     "settled_requests": 178,
-    "released_micro_usd": 340461
+    "released_micro_usd": 340461,
+    "retry_after": "2026-12-15T10:35:46.674843+00:00"
   }
 }
