@@ -1,6 +1,5 @@
-@import url('https://cdn.jsdelivr.net/gh/sun-typeface/SUITE@2/fonts/static/woff2/SUITE.css');
 :root{color-scheme:dark;--bg:#11141b;--panel:#1b202a;--line:#343a47;--text:#e8edf5;--muted:#a6b0c2;--accent:#ee6a6a}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:'SUITE','Malgun Gothic',sans-serif;font-size:15px}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:'Shindong Gakha','Malgun Gothic',sans-serif;font-size:15px}
 .shell{max-width:1250px;margin:0 auto;padding:32px 20px 80px}.eyebrow{font-size:12px;letter-spacing:.13em;color:var(--accent);font-weight:700}
 h1{font-size:32px;margin:4px 0 8px}h2{font-size:19px;margin:32px 0 14px}.hint,.notice,.muted{color:var(--muted)}.hint{margin:0 0 25px}
 .summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.summary>div{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:17px;display:flex;flex-direction:column;gap:7px}.summary strong{font-size:24px}
@@ -18,3 +17,5 @@ td:first-child{white-space:nowrap;width:185px}td:nth-child(2){white-space:nowrap
 .pagination button{min-width:37px;padding:7px 10px;font-size:13px}
 .pagination .current-page{background:#516b8f;border-color:#83a3d1;color:white;font-weight:700}
 .pagination span{color:var(--muted);padding:3px 4px}
+
+input,button,select,textarea{font-family:inherit}

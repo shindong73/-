@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const SCRIPT_VERSION = 'ai-live-news-20261210-recovery';
+  const SCRIPT_VERSION = 'shindong-06';
   const DISPLAY_MS = 50000;
   // Smart start-to-start gap. High-impact national decisions should not
   // become stale during a fixed 12-minute wait. Never overlap 50s captions.
@@ -35,7 +35,7 @@
         position:'fixed',left:'24px',top:'24px',right:'24px',
         zIndex:'99999',padding:'18px 22px',
         background:'rgba(0,0,0,.92)',color:'white',
-        fontFamily:'sans-serif',fontSize:'22px',lineHeight:'1.5',
+        fontFamily:'inherit',fontSize:'22px',lineHeight:'1.5',
         whiteSpace:'pre-wrap',overflowWrap:'anywhere',
         maxWidth:'900px',borderRadius:'12px'
       });
@@ -221,7 +221,7 @@
       return;
     }
     // The compact text fits. Increase only the *spaces between letters*,
-    // not the glyphs, up to SUITE's original, unexpanded proportions.
+    // not the glyphs, up to the font's original, unexpanded proportions.
     headline.style.letterSpacing = '0px';
     const naturalWidth = headline.scrollWidth;
     if (naturalWidth < available) {
@@ -229,9 +229,9 @@
       strip.style.justifyContent = 'center';
       return;
     }
-    // Choose tracking between -0.105em and 0px to fill the strip.
+    // Choose tracking between -0.035em and 0px to fill the strip.
     const fontSize = parseFloat(getComputedStyle(headline).fontSize) || 150;
-    let lo = -0.105 * fontSize;
+    let lo = -0.035 * fontSize;
     let hi = 0;
     for (let i = 0; i < 16; i++) {
       const mid = (lo + hi) / 2;
@@ -259,7 +259,12 @@
   }
   refreshGeometry();
   window.addEventListener('resize', refreshGeometry);
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(refreshGeometry);
+  if (document.fonts) {
+    document.fonts.ready.then(refreshGeometry);
+    // Captions can introduce new Unicode ranges long after page load.
+    document.fonts.addEventListener('loadingdone', refreshGeometry);
+    document.fonts.load('800 150px "Shindong Gakha"', '속보').catch(() => {});
+  }
   // Defense in depth: old encrypted queues must not replay foreign headlines.
   // The server applies a more comprehensive domestic-only rule before selection.
   const foreignHeadline = /FBI|CIA|트럼프|바이든|푸틴|시진핑|젤렌스키|마크롱|다카이치|미국|미\s*연방|美\s*(?:대선|정부|대통령|공화|민주|의회|연방|법원|증시)|중국|中\s*(?:정부|당국|공산당|주석)|일본|日\s*(?:총리|정부|여당|야당)|러시아|우크라이나|대만|홍콩|북한|평양|김정은|영국|프랑스|독일|이탈리아|스페인|유럽|캐나다|호주|인도네시아|베트남|태국|필리핀|싱가포르|인도|파키스탄|이스라엘|팔레스타인|가자지구|이란|이라크|시리아|중동|멕시코|브라질|아르헨티나|남아공|남아프리카공화국|에티오피아|페루|칠레|콜롬비아|나이지리아|케냐|튀르키예|튀르키에|사우디|말레이시아|뉴질랜드|폴란드|스웨덴|네덜란드|스위스|아프리카|남미|국제\s*(?:뉴스|정세|사회|회의|기구|분쟁)|해외|외신|정상회담|국제사회|유엔|미군|\b(?:EU|NATO|G7|G20)\b/i;
@@ -372,6 +377,16 @@
       try { localStorage.setItem(LAST_DISPLAY_AT_KEY, String(lastDisplayAt)); } catch (_) {}
     }
     headline.textContent = item.title;
+    // Negative tracking would merge the centered dots into one line.
+    if (/·{2,}/.test(item.title)) {
+      headline.replaceChildren(...item.title.split(/(·{2,})/).map(part => {
+        if (!part.startsWith('··')) return part;
+        const dots = document.createElement('span');
+        dots.style.letterSpacing = 'normal';
+        dots.textContent = part;
+        return dots;
+      }));
+    }
     fitHeadline();
     bar.classList.remove('closing', 'visible');
     void bar.offsetWidth;

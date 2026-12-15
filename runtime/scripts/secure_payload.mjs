@@ -96,6 +96,14 @@ if (command === 'restore') {
   for (const file of ['view.html','view.js','style.css','index.html','history.html','history.js','history.css']) {
     copyFileSync(join(root,'web',file),join(DEPLOY,file));
   }
+  mkdirSync(join(DEPLOY,'fonts'), {recursive:true});
+  const fonts = ['shindong.css','LICENSE.txt','Noto-LICENSE.txt','NotoJP-LICENSE.txt'];
+  for (const weight of [400,700,800]) {
+    for (const range of ['core','han']) fonts.push(`shindong-06-${weight}-${range}.woff2`);
+  }
+  for (const file of fonts) {
+    copyFileSync(join(root,'web','fonts',file),join(DEPLOY,'fonts',file));
+  }
   copyFileSync(ENCRYPTED,join(DEPLOY,'data','payload.enc.json'));
   writeFileSync(join(DEPLOY,'robots.txt'),'User-agent: *\nDisallow: /\n');
   console.log(`Encrypted deployment ready. Feed updated: ${!unchanged}`);

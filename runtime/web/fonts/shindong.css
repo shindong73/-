@@ -1,0 +1,48 @@
+@font-face {
+  font-family: 'Shindong Gakha';
+  src: url('./shindong-06-400-core.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-2E7F, U+3000-33FF, U+AC00-D7FF, U+FE00-FFFF;
+}
+@font-face {
+  font-family: 'Shindong Gakha';
+  src: url('./shindong-06-400-han.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+2E80-2FFF, U+3400-ABFF, U+D800-FDFF, U+10000-10FFFF;
+}
+@font-face {
+  font-family: 'Shindong Gakha';
+  src: url('./shindong-06-700-core.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-2E7F, U+3000-33FF, U+AC00-D7FF, U+FE00-FFFF;
+}
+@font-face {
+  font-family: 'Shindong Gakha';
+  src: url('./shindong-06-700-han.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+2E80-2FFF, U+3400-ABFF, U+D800-FDFF, U+10000-10FFFF;
+}
+@font-face {
+  font-family: 'Shindong Gakha';
+  src: url('./shindong-06-800-core.woff2') format('woff2');
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0000-2E7F, U+3000-33FF, U+AC00-D7FF, U+FE00-FFFF;
+}
+@font-face {
+  font-family: 'Shindong Gakha';
+  src: url('./shindong-06-800-han.woff2') format('woff2');
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+2E80-2FFF, U+3400-ABFF, U+D800-FDFF, U+10000-10FFFF;
+}
