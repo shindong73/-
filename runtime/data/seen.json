@@ -1,6 +1,8 @@
 {
   "initialized": true,
-  "seen": {},
+  "seen": {
+    "연합뉴스-f1650b6a5c9f599ec8d58368": "2026-12-19T08:45:53.351638+00:00"
+  },
   "ai_budget_v1": {
     "month": "2026-12",
     "reserved_micro_usd": 1292124,
