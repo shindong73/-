@@ -14,6 +14,9 @@ SETTINGS = {'exclude_unfavorable_dem_news': True, 'headline_max_age_minutes': 90
 SESSION = ('test-stream', T-collector.timedelta(hours=1))
 
 class CollectorTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch("collector.kma.fetch", return_value=([], [])))
+
     @patch.dict(os.environ, {"NEWS_AI_ENABLED": "1"})
     @patch("ai_news.review_candidates")
     @patch("collector.fetch_rss", return_value=[])

@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const SCRIPT_VERSION = 'shindong-06';
+  const SCRIPT_VERSION = 'kma-01';
   const DISPLAY_MS = 50000;
   // Smart start-to-start gap. High-impact national decisions should not
   // become stale during a fixed 12-minute wait. Never overlap 50s captions.
@@ -13,7 +13,7 @@
   // Never replay a civil-defense warning outside its short 15-minute window.
   const MAX_AGE_MS = 30 * 60 * 1000;
   const WARNING_MAX_AGE_MS = 15 * 60 * 1000;
-  const maxDisplayAge = item => item?.kind === 'warning' ? WARNING_MAX_AGE_MS : item?.kind === 'disaster' ? 30 * 60 * 1000 : MAX_AGE_MS;
+  const maxDisplayAge = item => ['warning','earthquake'].includes(item?.kind) ? WARNING_MAX_AGE_MS : item?.kind === 'disaster' ? 30 * 60 * 1000 : MAX_AGE_MS;
   const frame = document.querySelector('#frame');
   const bar = document.querySelector('#bar');
   const strip = document.querySelector('#red-strip');
@@ -173,7 +173,7 @@
   } catch (_) { /* An unavailable storage backend must not break the ticker. */ }
   function captionGapMs(item) {
     if (item?.is_test === true || item?.is_manual === true ||
-        ['warning','disaster'].includes(item?.kind)) return 0;
+        ['warning','disaster','earthquake'].includes(item?.kind)) return 0;
     return Number(item?.priority || 0) >= MAJOR_PRIORITY
       ? MAJOR_GAP_MS : REGULAR_GAP_MS;
   }
@@ -311,11 +311,30 @@
         && item.source === '방송 테스트 · 실제 뉴스 아님'
         && item.title.startsWith('[테스트] ');
     }
+    if (item.kind === 'earthquake') {
+      const mag = item.magnitude10, seq = item.sequence;
+      if (item.source !== '기상청' || item.priority !== 120 || item.caption_ready !== true ||
+          !Number.isInteger(mag) || mag < 10 || mag > 99 || typeof item.estimate !== 'boolean' ||
+          !Number.isInteger(seq) || seq < 0 || seq > 100 || item.is_manual ||
+          item.event !== 'kma-' + item.published_at || item.id !== item.event + '-' + seq ||
+          !/^[가-힣0-9km .·()-]{3,55}$/.test(item.location || '') ||
+          !item.title.includes(item.location) || !item.title.includes((mag/10).toFixed(1)) ||
+          !item.title.includes('지진') || (item.estimate && !item.title.includes('추정')) ||
+          (seq > 0) !== item.title.startsWith('[정정]') ||
+          !['https://www.weather.go.kr/w/wnuri-eqk-vol/eqk/warning.do',
+            'https://www.weather.go.kr/w/earthquake-volcano/search/korea.do'].includes(item.link)) return false;
+      // A sub-threshold correction is meaningful only on a screen that aired this event.
+      if (mag >= 40) return true;
+      for (let i = 0; i < seq; i++) if (seen[item.event + '-' + i]) return true;
+      return false;
+    }
     const sourceTitle = typeof item.source_title === 'string' ? item.source_title : '';
     if (!(item.is_manual === true && item.source === '직접 입력' && String(item.id||'').startsWith('manual-')) &&
         (lightBroadcastBan.test(sourceTitle) || lightBroadcastBan.test(item.title))) return false;
     if (!(item.is_manual === true && item.source === "직접 입력" && String(item.id||"").startsWith("manual-")) &&
         item.kind !== "warning" && (staleEventTitle(sourceTitle) || staleEventTitle(item.title))) return false;
+    if (!item.is_manual && item.kind !== 'warning' &&
+        /지진(?!해일)|여진(?:이|을|도|은|\s|$)|진앙|진원지|규모\s*\d\.\d(?!\d|\s*(?:조|억|만|%|배))|earthquake/i.test(sourceTitle + ' ' + item.title)) return false;
     // AI editorial decisions are made server-side. Validate only provenance,
     // caption format and the versioned approval marker, not political words.
     if (item.review_engine === 'openai-v1') {
@@ -371,6 +390,8 @@
       return;
     }
     active = true;
+    activeCaption = item;
+    const currentRun = ++captionRun;
     remember(item.id);
     if (!item.is_test) {
       lastDisplayAt = Date.now();
@@ -393,15 +414,19 @@
     bar.classList.add('visible');
     if (!item.is_test) recordDisplay(item);
     window.setTimeout(() => {
+      if (currentRun !== captionRun) return;
       bar.classList.remove('visible');
       bar.classList.add('closing');
       window.setTimeout(() => {
+        if (currentRun !== captionRun) return;
         bar.classList.remove('closing');
+        activeCaption = null;
         active = false;
         next();
       }, 360);
     }, DISPLAY_MS);
   }
+  let captionRun = 0, activeCaption = null;
   function itemIsFresh(item, now = Date.now()) {
     const manual = item.is_manual || item.is_test;
     const stamp = Date.parse(manual ? (item.detected_at || item.published_at) : item.published_at);
@@ -411,7 +436,6 @@
     return item.kind === 'warning' || (Number.isFinite(liveSessionStartedAt) && stamp >= liveSessionStartedAt);
   }
   function next() {
-    if (active) return;
     // OBS keeps browser sources alive even when their scene or source is hidden
     // (unless "Shutdown source when not visible" is enabled). Do not consume
     // an article or report a display-start event while OBS cannot show it.
@@ -423,6 +447,12 @@
         queue.shift();
         queued.delete(item.id);
         continue;
+      }
+      if (active) {
+        // Replace ordinary headlines and obsolete estimates without overlapping bars.
+        if (item.kind !== 'earthquake' || item.source !== '기상청' || item.is_test ||
+            activeCaption?.kind === 'warning' || activeCaption?.is_manual ||
+            (activeCaption?.kind === 'earthquake' && activeCaption.event !== item.event)) return;
       }
       // Keep the item queued while its own adaptive interval has not
       // elapsed. Every poll advances the queue even if the feed is unchanged.

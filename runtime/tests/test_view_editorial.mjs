@@ -289,3 +289,20 @@ assert.equal(allowed({...disasterApproved,source_title:"산불 확산에 당국,
 
 assert.equal(allowed({...aiApproved,source_title:"윤석열 평양 무인기 항소심 징역 23년 감형",title:"윤석열, 2심서 징역 23년으로 감경"}),false);
 assert.equal(allowed({...aiApproved,source_title:"법원 판결 이유 분석",title:"재판부, 판결 관련 설명"}),false);
+
+const seen = {};
+const kmaAllowed = runInNewContext("(() => {" + source.slice(first,last) + "return allowBroadcast;})()", {seen});
+const published_at = "2026-12-22T14:58:24Z", event = "kma-"+published_at;
+const quake = {kind:'earthquake',source:'기상청',published_at,event,id:event+'-0',sequence:0,
+  priority:120,caption_ready:true,estimate:true,location:'충남 서천군 동쪽 9km 지역',magnitude10:40,
+  title:'충남 서천군 동쪽 9km 지역 지진 발생…추정 규모 4.0',
+  link:'https://www.weather.go.kr/w/wnuri-eqk-vol/eqk/warning.do'};
+assert.ok(kmaAllowed(quake));
+assert.ok(!kmaAllowed({...quake,source:'USGS'}));
+assert.ok(!kmaAllowed({...quake,magnitude10:39,title:quake.title.replace('4.0','3.9')}));
+const corrected = {...quake,sequence:1,id:event+'-1',magnitude10:36,estimate:false,
+  title:'[정정] 충남 서천군 동쪽 9km 지역 지진 규모 4.0 → 3.6'};
+assert.ok(!kmaAllowed(corrected));
+seen[quake.id] = 1234;
+assert.ok(kmaAllowed(corrected));
+assert.ok(!kmaAllowed({...disasterApproved,source_title:'충남 서천 규모 3.6 지진 발생'}));

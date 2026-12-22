@@ -27,6 +27,7 @@ from xml.etree import ElementTree as ET
 from ai_news import BREAKING_RE, VERSION as AI_REVIEW_VERSION, breaking_caption, comparable_caption, too_similar_caption
 from ai_news import unsuitable_automatic_item, LIGHT_BROADCAST_REASON, stale_event_title, stale_automatic_item, stale_prior_report, STALE_EVENT_REASON
 from live_gate import broadcast_session
+import kma
 
 ROOT = Path(__file__).resolve().parent
 STORE_PATH = ROOT / "data" / "seen.json"
@@ -150,7 +151,7 @@ WARNING_FEEDS = [
 # Additional discovery only: GPT determines actual severity and urgency.
 DISASTER_FEEDS = [
     (source, "https://news.google.com/rss/search?" + urlencode({
-        "q": f'site:{domain} (중대재해 OR 산업재해 OR 대형화재 OR 산불 OR 붕괴 OR 폭발 OR 침수 OR 홍수 OR 태풍 OR 지진 OR 열차사고 OR 여객기 OR 여객선 OR 인명피해 OR 위급재난문자 OR 긴급재난문자 OR 대피명령 OR 대피령 OR 산사태) when:2h',
+        "q": f'site:{domain} (중대재해 OR 산업재해 OR 대형화재 OR 산불 OR 붕괴 OR 폭발 OR 침수 OR 홍수 OR 태풍 OR 열차사고 OR 여객기 OR 여객선 OR 인명피해 OR 위급재난문자 OR 긴급재난문자 OR 대피명령 OR 대피령 OR 산사태) when:2h',
         "hl": "ko", "gl": "KR", "ceid": "KR:ko"
     }))
     for source, domain in (
@@ -1320,6 +1321,10 @@ def fetch_rss(source: str, url: str, current: datetime, settings: dict, *, root=
     for item in candidates:
         counters["raw"] += 1
         title = clean_title(item.findtext("title") or item.findtext("{*}title") or "")
+        if kma.NEWS.search(title):
+            counters["excluded"] += 1
+            note_rejection(item, title, "지진 속보는 기상청 직접 발표만 사용")
+            continue
         warning_title = None if (ai_mode and excluded_ticker_topic(title)) else confirmed_warning_caption(title)
         # A fresh RSS timestamp cannot reset an already-known decision clock.
         if repeated_old_decision(title, current) or (not warning_title and (stale_event_title(title, current) or secondary_court_explainer(title))):
@@ -1540,6 +1545,16 @@ def restyle_active_captions(items: list, *, block_negative: bool = True, current
     current = current or now_utc()
     styled = []
     for item in items:
+        if isinstance(item, dict) and kma.news_item(item):
+            if (item.get("kind") == "earthquake" and item.get("source") == "기상청"
+                    and str(item.get("id")).startswith("kma-")
+                    and item.get("link") in (kma.BULLETIN, kma.CATALOG)
+                    and parse_date(item.get("published_at"))
+                    and isinstance(item.get("magnitude10"), int)
+                    and isinstance(item.get("location"), str)
+                    and isinstance(item.get("estimate"), bool)):
+                styled.append(item)
+            continue
         if isinstance(item, dict) and (unsuitable_automatic_item(item) or stale_automatic_item(item,current)):
             continue
         if isinstance(item, dict) and not (item.get("is_manual") or item.get("is_test") or item.get("kind") == "warning") and (repeated_old_decision(item.get("source_title") or item.get("title") or "",current) or secondary_court_explainer(item.get("source_title") or item.get("title") or "")):
@@ -1622,6 +1637,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
         and current - timedelta(days=7) <= date <= current + timedelta(minutes=5)
     ][-300:]
     recent: list[dict] = []
+    pending_quakes = []
     for old in restyle_active_captions(prev.get("items", []), block_negative=block_negative and ai_mode, current=current):
         if not isinstance(old, dict) or not old.get("id") or not old.get("title"):
             continue
@@ -1631,11 +1647,13 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
                     published < current - timedelta(minutes=15 if old.get("kind") == "warning" else 30)
                     or (old.get("kind") != "warning" and live_session_start and published < live_session_start)):
                 continue
-        # Purge old USGS or automated quake entries from the active queue.
+        if old.get("kind") == "earthquake" and not old.get("is_test"):
+            pending_quakes.append(old)
+            continue
+        # Purge old USGS entries from the active queue.
         # Their historical audit records stay untouched.
         if (str(old.get("source", "")).strip().upper() == "USGS"
-                or str(old.get("id", "")).lower().startswith("usgs-")
-                or (old.get("kind") == "earthquake" and not old.get("is_test"))):
+                or str(old.get("id", "")).lower().startswith("usgs-")):
             continue
         when = parse_date(old.get("detected_at") or old.get("published_at"))
         # Apply safety checks to the ORIGINAL source headline, not a rewritten
@@ -1686,7 +1704,21 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
     news_source_successes = 0
     eligible_feed_articles = 0
     candidate_articles = 0
-    if mode.startswith("test_"):
+    quake_updates = []
+    if ai_mode:
+        reports, errors = kma.fetch()
+        failures.extend(errors)
+        pending_quakes, quake_updates = kma.reconcile(
+            reports, pending_quakes, current, live_session_start)
+    recent.extend(pending_quakes)
+    if quake_updates:
+        # Publish first, without waiting for the RSS waves or AI review.
+        # The next minute's regular scan resumes automatically.
+        if not same_live_session():
+            return prev
+        new.extend(quake_updates)
+        ai_status = "deferred_for_kma"
+    elif mode.startswith("test_"):
         new.append(make_test(mode, current, custom_text))
     elif mode == "manual":
         new.append(make_manual(current, custom_text))
@@ -1771,7 +1803,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
             item for item in news[:100]
             if str(item.get("source", "")).strip().upper() != "USGS"
             and not str(item.get("id", "")).lower().startswith("usgs-")
-            and item.get("kind") != "earthquake"
+            and not kma.news_item(item)
         ]
         candidate_articles = len(candidate)
         candidate.sort(key=lambda x: (
@@ -1929,7 +1961,8 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
 
     # Prevent simultaneous updates from displaying duplicates; newest first.
     combined = {x["id"]: x for x in [*recent, *new]}
-    active = sorted(combined.values(), key=lambda x: x.get("detected_at") or x["published_at"], reverse=True)[:20]
+    active = sorted(combined.values(), key=lambda x: (x.get("source") == "기상청",
+                    x.get("detected_at") or x["published_at"]), reverse=True)[:20]
     cutoff = current - timedelta(days=3)
     seen = {k: t for k, t in seen.items() if (parse_date(t) or current) >= cutoff}
     state["seen"] = seen
@@ -1944,7 +1977,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
         "items": active,
         "live_broadcast_id": live_broadcast_id,
         "live_session_started_at": iso(live_session_start) if ai_mode and live_session_start else prev.get("live_session_started_at"),
-        "last_live_scan_at": iso(now_utc()) if ai_mode and news_source_successes > 0 else prev.get("last_live_scan_at"),
+        "last_live_scan_at": iso(now_utc()) if ai_mode and (news_source_successes > 0 or quake_updates) else prev.get("last_live_scan_at"),
         "history": history[-300:],
         "delivery_log": delivery_log,
         "rejection_log": rejection_log,
@@ -1986,7 +2019,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
             or failures != prev.get("last_check_errors", [])
             or not OUT_PATH.exists()):
         write_json(OUT_PATH, output)
-    if mode == "live" and not news_source_successes:
+    if mode == "live" and not news_source_successes and not quake_updates:
         print("WARNING All broadcaster RSS requests failed; new politics may be missing", file=sys.stderr)
     print(f"Mode {mode}. News sources OK: {news_source_successes}; Live items: {len(active)}; new items: {len(new)}; failures: {len(failures)}")
     for failure in failures:
@@ -2003,4 +2036,9 @@ if __name__ == "__main__":
     if args.mode == "live" and os.getenv("NEWS_AI_ENABLED") != "1":
         print("Live collection requires the authenticated AI workflow.")
         raise SystemExit(0)
+    if args.mode == "restyle" and os.getenv("GITHUB_EVENT_NAME") == "push":
+        # Read-only deployment smoke test. Never put probe data in the overlay.
+        _, errors = kma.fetch(probe=True)
+        for error in errors:
+            print("::warning::" + error)
     run(args.mode, args.text, persist_reservation=persist_ai_reservation)

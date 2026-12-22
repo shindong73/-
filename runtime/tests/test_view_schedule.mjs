@@ -276,3 +276,18 @@ assert.equal(ticker.itemIsFresh(oldPublication), false);
 ticker.heartbeat(clock-4*60000);
 assert.equal(ticker.itemIsFresh(article('offline')),false);
 assert.equal(ticker.itemIsFresh({...article('manual-offline'),is_manual:true}),true);
+
+// Fresh broadcast fixture. A KMA interruption must invalidate the old timer.
+const emergency = runInNewContext(harness,context);
+emergency.offer(article('normal'));
+emergency.next();
+clock+=10000;
+emergency.offer({...article('quake','earthquake',120),source:'기상청',event:'quake'});
+emergency.next();
+assert.equal(records.at(-1),'quake');
+const oldTimer=scheduled.find(x=>x.when===clock+40000);
+oldTimer.fn();
+assert.ok(emergency.state().active);
+emergency.offer({...article('revision','earthquake',120),source:'기상청',event:'quake'});
+emergency.next();
+assert.equal(records.at(-1),'revision');
