@@ -38,6 +38,9 @@ try {
     }],
     generated_at:'2026-11-23T07:07:00Z',
     last_scan_at:'2026-11-23T07:08:00Z',
+    live_broadcast_id:'private-broadcast-fixture',
+    live_session_started_at:'2026-11-23T06:30:00Z',
+    last_live_scan_at:'2026-11-23T07:08:00Z',
     last_news_source_success_at:'2026-11-23T07:08:00Z',
     last_check_errors:[],
     selection_diagnostics:{

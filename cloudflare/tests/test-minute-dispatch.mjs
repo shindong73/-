@@ -68,13 +68,15 @@ const noTokenHealth=await worker.fetch(new Request(healthUrl),{});
 assert.equal((await noTokenHealth.json()).github_token_configured,false);
 assert.equal((await worker.fetch(new Request(healthUrl,{method:"POST"}),{})).status,404);
 // Exercise actual scheduled() invocation without sending a real API request.
+const actualStart=new Date(Date.now()-600000).toISOString();
+const liveBroadcast={id:"video-test",status:{lifeCycleStatus:"live"},snippet:{actualStartTime:actualStart}};
 const oldFetch = globalThis.fetch;
 const ytEnv={GITHUB_DISPATCH_TOKEN:secret,YOUTUBE_CLIENT_ID:"test-id",
   YOUTUBE_CLIENT_SECRET:"test-secret",YOUTUBE_REFRESH_TOKEN:"test-refresh"};
 let live = false;
 globalThis.fetch = async(url,opts)=>{
   if(url.includes("oauth2.googleapis.com")) return {ok:true,json:async()=>({access_token:"test",expires_in:3600})};
-  if(url.includes("youtube/v3/liveBroadcasts")) return {ok:true,json:async()=>({items:live?[{status:{lifeCycleStatus:"live"}}]:[]})};
+  if(url.includes("youtube/v3/liveBroadcasts")) return {ok:true,json:async()=>({items:live?[liveBroadcast]:[]})};
   return mockFetch(url,opts);
 };
 try {
@@ -105,13 +107,24 @@ try {
   let liveNow=false;
   globalThis.fetch=async(url)=>{
     if(url.includes("oauth2.googleapis.com"))return {ok:true,json:async()=>({access_token:"test",expires_in:3600})};
-    if(url.includes("youtube/v3/liveBroadcasts"))return {ok:true,json:async()=>({items:liveNow?[{status:{lifeCycleStatus:"live"}}]:[]})};
+    if(url.includes("youtube/v3/liveBroadcasts"))return {ok:true,json:async()=>({items:liveNow?[liveBroadcast]:[]})};
     throw Error("unexpected request");
   };
   const req=()=>new Request(liveStatusUrl,{headers:{Authorization:"Bearer "+hash}});
   assert.deepEqual(await (await worker.fetch(req(),liveEnv)).json(),{live:false});
   liveNow=true;
-  assert.deepEqual(await (await worker.fetch(req(),liveEnv)).json(),{live:true});
+  assert.deepEqual(await (await worker.fetch(req(),liveEnv)).json(),
+    {live:true,broadcast_id:"video-test",started_at:actualStart});
+  globalThis.fetch=async(url)=>({ok:true,json:async()=>({items:[
+    liveBroadcast,
+    {id:"newer",status:{lifeCycleStatus:"live"},snippet:{actualStartTime:new Date(Date.now()-60000).toISOString()}},
+    {id:"testing",status:{lifeCycleStatus:"testing"}}
+  ]})});
+  const latest=await (await worker.fetch(req(),liveEnv)).json();
+  assert.equal(latest.broadcast_id,"newer");
+  assert.equal(latest.live,true);
+  globalThis.fetch=async()=>({ok:true,json:async()=>({items:[{id:"missing",status:{lifeCycleStatus:"live"}}]})});
+  assert.equal((await worker.fetch(req(),liveEnv)).status,503);
   globalThis.fetch=async()=>{throw Error("network failure")};
   const bad=await worker.fetch(req(),liveEnv);
   assert.equal(bad.status,503);

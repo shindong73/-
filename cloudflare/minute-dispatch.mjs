@@ -6,7 +6,7 @@
 const API_URL = "https://api.github.com/repos/shindong73/-/actions/workflows/refresh.yml/dispatches";
 
 let tokenCache = null;
-async function isBroadcastLive(env, fetcher = fetch) {
+async function broadcastDetails(env, fetcher = fetch) {
   const clientId = String(env.YOUTUBE_CLIENT_ID || "").trim();
   const clientSecret = String(env.YOUTUBE_CLIENT_SECRET || "").trim();
   const refreshToken = String(env.YOUTUBE_REFRESH_TOKEN || "").trim();
@@ -23,13 +23,29 @@ async function isBroadcastLive(env, fetcher = fetch) {
     if (!body.access_token) throw new Error("YouTube OAuth response missing token");
     tokenCache={access:body.access_token,expiresAt:Date.now()+Number(body.expires_in||3600)*1000};
   }
-  const r=await fetcher("https://www.googleapis.com/youtube/v3/liveBroadcasts?part=status&broadcastStatus=active&broadcastType=all&maxResults=50",
+  const r=await fetcher("https://www.googleapis.com/youtube/v3/liveBroadcasts?part=id,snippet,status&broadcastStatus=active&broadcastType=all&maxResults=50",
     {headers:{Authorization:"Bearer "+tokenCache.access}});
   if (!r.ok) { if(r.status===401) tokenCache=null;
     throw new Error("YouTube live status HTTP "+r.status); }
   const data=await r.json();
   if (!Array.isArray(data.items)) throw new Error("Invalid YouTube response");
-  return data.items.some(item=>item.status?.lifeCycleStatus==="live");
+  const active = data.items.filter(item=>item.status?.lifeCycleStatus==="live");
+  if (!active.length) return {live:false};
+  // Use the real YouTube start and identity, never the timestamp of a polling job.
+  // If more than one broadcast is active, the newest one is the conservative floor.
+  const sessions = active.map(item=>({
+    id: typeof item.id === "string" ? item.id : "",
+    start: Date.parse(item.snippet?.actualStartTime || "")
+  }));
+  if (sessions.some(item=>!item.id || !Number.isFinite(item.start) ||
+      item.start <= 0 || item.start > Date.now()+300000))
+    throw new Error("Active YouTube broadcast has no valid identity/start time");
+  sessions.sort((a,b)=>b.start-a.start || a.id.localeCompare(b.id));
+  const session=sessions[0];
+  return {live:true,broadcast_id:session.id,started_at:new Date(session.start).toISOString()};
+}
+async function isBroadcastLive(env, fetcher = fetch) {
+  return (await broadcastDetails(env,fetcher)).live;
 }
 async function requestCollection(env, fetcher = fetch, task = "live") {
   const token = String(env.GITHUB_DISPATCH_TOKEN || "").trim();
@@ -77,7 +93,7 @@ async function requestHealthCheck(env, fetcher=fetch, now=Date.now()) {
   }
   return true;
 }
-export { requestCollection, isBroadcastLive, requestHealthCheck };
+export { requestCollection, isBroadcastLive, broadcastDetails, requestHealthCheck };
 
 
 /**
@@ -182,14 +198,14 @@ export default {
       const expected = "Bearer " + await authDigest(secret);
       if (request.headers.get("Authorization") !== expected)
         return responseJson({live:false},401,"");
-      try { return responseJson({live:await isBroadcastLive(env)},200,""); }
+      try { return responseJson(await broadcastDetails(env),200,""); }
       catch (_) { return responseJson({live:false},503,""); }
     }
     if (request.method === "GET" && url.pathname === "/health") {
       // Read-only diagnostics; this endpoint never triggers GitHub Actions.
       return new Response(JSON.stringify({
         service:"OBS News Cron Trigger",
-        version:"2026-12-10-resilient-v3",
+        version:"2026-12-22-broadcast-session-v4",
         youtube_oauth_configured:!!(env?.YOUTUBE_CLIENT_ID && env?.YOUTUBE_CLIENT_SECRET && env?.YOUTUBE_REFRESH_TOKEN),
         worker_deployed:true,
         github_token_configured:!!String(env?.GITHUB_DISPATCH_TOKEN || "").trim(),

@@ -26,7 +26,7 @@ from xml.etree import ElementTree as ET
 
 from ai_news import BREAKING_RE, VERSION as AI_REVIEW_VERSION, breaking_caption, comparable_caption, too_similar_caption
 from ai_news import unsuitable_automatic_item, LIGHT_BROADCAST_REASON, stale_event_title, stale_automatic_item, stale_prior_report, STALE_EVENT_REASON
-from live_gate import is_live
+from live_gate import broadcast_session
 
 ROOT = Path(__file__).resolve().parent
 STORE_PATH = ROOT / "data" / "seen.json"
@@ -1592,17 +1592,25 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
     for obsolete in ("ai_provider", "ai_next_attempt_at", "ai_last_http_status"):
         state.pop(obsolete, None)
     prev = read_json(OUT_PATH, {"items": []})
-    # A gap in authenticated live scans indicates a new session (or an
-    # interruption). Fail conservatively; never reuse an interrupted queue.
-    last_live_scan = parse_date(prev.get("last_live_scan_at"))
+    # A delayed or failed trigger is NOT evidence of a new broadcast.
+    # Identify the actual YouTube broadcast by its authenticated ID and start.
     live_session_start = parse_date(prev.get("live_session_started_at"))
-    new_live_session = ai_mode and (not last_live_scan or not live_session_start
-        or current - last_live_scan > timedelta(minutes=3)
-        or last_live_scan > current + timedelta(seconds=30))
-    if new_live_session:
-        live_session_start = parse_date(iso(current))
+    live_broadcast_id = prev.get("live_broadcast_id")
+    session = None
+    new_live_session = False
     if ai_mode:
+        session = broadcast_session(report=True)
+        if session is None or session[1] > current + timedelta(minutes=5):
+            print("Broadcast offline or session unverifiable; stop RSS collection and skip OpenAI.")
+            return prev
+        live_broadcast_id, actual_start = session
+        new_live_session = (prev.get("live_broadcast_id") != live_broadcast_id
+                            or live_session_start != actual_start)
+        live_session_start = actual_start
         settings["_live_session_floor"] = live_session_start
+        print("Verified YouTube broadcast session: " + ("new" if new_live_session else "continuing"))
+    def same_live_session():
+        return session is not None and broadcast_session() == session
     # Cross-broadcaster story history lives only inside the encrypted payload.
     old_history = prev.get("history", [])
     if not isinstance(old_history, list):
@@ -1687,7 +1695,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
         # Independent provider waves; Google rate limits must not block direct RSS.
         groups = live_request_groups(current, ai_mode)
         if ai_mode and naver_enabled():
-            if not is_live():
+            if not same_live_session():
                 print("Broadcast offline or unverifiable; stop RSS collection and skip OpenAI.")
                 return prev
             queries = ("대통령", "국회", "정부", "정치", "특검", "장관")
@@ -1713,7 +1721,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
                 for start in range(0, len(requests), wave_size):
                     if ai_mode and is_google_group and google_throttled:
                         break
-                    if ai_mode and not is_live():
+                    if ai_mode and not same_live_session():
                         print("Broadcast offline or unverifiable; stop RSS collection and skip OpenAI.")
                         return prev
                     futures = {
@@ -1735,6 +1743,9 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
                     print("Google RSS rate limited; remaining Google requests deferred this poll.")
         eligible_feed_articles = len(news)
         if ai_mode:
+            if not same_live_session():
+                print("Broadcast ended or changed; skip OpenAI and retain previous state.")
+                return prev
             from ai_news import review_candidates
             # Earlier publisher-validated reports remain freshness evidence even if never aired.
             earlier_reports = [*history, *[x for x in [*old_rejections,*rejected_now]
@@ -1742,6 +1753,9 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
             news, ai_rejections, ai_status = review_candidates(
                 news, history, seen, state, now_utc(), persist_reservation=persist_reservation,
                 block_negative=block_negative, earlier_reports=earlier_reports)
+            if not same_live_session():
+                print("Broadcast ended or changed during review; skip publication.")
+                return prev
             rejected_now.extend(ai_rejections)
             if ai_status not in ("ok", "idle"):
                 failures.append("AI desk: " + ai_status)
@@ -1928,6 +1942,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
         "update_interval_minutes": 1,
         "display_seconds": 50,
         "items": active,
+        "live_broadcast_id": live_broadcast_id,
         "live_session_started_at": iso(live_session_start) if ai_mode and live_session_start else prev.get("live_session_started_at"),
         "last_live_scan_at": iso(now_utc()) if ai_mode and news_source_successes > 0 else prev.get("last_live_scan_at"),
         "history": history[-300:],
@@ -1961,6 +1976,7 @@ def run(mode: str = "live", custom_text: str = "", *, persist_reservation=None) 
         "notice": "선별 송출 서비스이며 전체 속보 목록이나 공적 경보 시스템이 아닙니다.",
     }
     if (active != old_items or output["history"] != old_history or
+            output["live_broadcast_id"] != prev.get("live_broadcast_id") or
             output["live_session_started_at"] != prev.get("live_session_started_at") or
             output["last_live_scan_at"] != prev.get("last_live_scan_at") or
             delivery_log != previous_log or rejection_log != old_rejections

@@ -11,14 +11,15 @@ import collector
 
 T = datetime(2026, 11, 22, 1, 0, tzinfo=timezone.utc)
 SETTINGS = {'exclude_unfavorable_dem_news': True, 'headline_max_age_minutes': 90}
+SESSION = ('test-stream', T-collector.timedelta(hours=1))
 
 class CollectorTests(unittest.TestCase):
     @patch.dict(os.environ, {"NEWS_AI_ENABLED": "1"})
     @patch("ai_news.review_candidates")
     @patch("collector.fetch_rss", return_value=[])
     def test_ai_rss_stops_before_first_or_later_wave(self, fetch, review):
-        for statuses, requests in (([False], 0), ([True, False], len(collector.DIRECT_RSS_FEEDS))):
-            with self.subTest(statuses=statuses), patch("collector.is_live", side_effect=statuses):
+        for statuses, requests in (([None], 0), ([SESSION, SESSION, None], len(collector.DIRECT_RSS_FEEDS))):
+            with self.subTest(statuses=statuses), patch("collector.broadcast_session", side_effect=statuses):
                 fetch.reset_mock()
                 collector.run("live")
                 self.assertEqual(fetch.call_count, requests)
@@ -38,7 +39,7 @@ class CollectorTests(unittest.TestCase):
             with (patch.object(collector, "STORE_PATH", state),
                   patch.object(collector, "OUT_PATH", path / "feed.json"),
                   patch.object(collector, "now_utc", return_value=T),
-                  patch.object(collector, "is_live", return_value=True),
+                  patch.object(collector, "broadcast_session", return_value=SESSION),
                   patch.object(collector, "fetch_rss", return_value=[]),
                   patch("ai_news.review_candidates", return_value=(articles, [], "ok"))):
                 result = collector.run("live")
@@ -62,15 +63,64 @@ class CollectorTests(unittest.TestCase):
                 "live_session_started_at":collector.iso(T-collector.timedelta(hours=1)),
                 "last_live_scan_at":collector.iso(T-collector.timedelta(minutes=5))}),encoding="utf-8")
             with (patch.object(collector,"STORE_PATH",state), patch.object(collector,"OUT_PATH",out),
-                  patch.object(collector,"now_utc",return_value=T), patch.object(collector,"is_live",return_value=True),
+                  patch.object(collector,"now_utc",return_value=T), patch.object(collector,"broadcast_session",return_value=("new-stream", T)),
                   patch.object(collector,"fetch_rss",return_value=[]),
                   patch("ai_news.review_candidates",return_value=([old,fresh],[],"ok")),
                   patch.object(collector,"ai_same_story",return_value=False)):
                 result=collector.run("live")
             self.assertEqual([x["id"] for x in result["items"]],["fresh"])
             self.assertEqual(result["live_session_started_at"],collector.iso(T))
+            self.assertEqual(result["live_broadcast_id"],"new-stream")
             self.assertEqual(result["last_live_scan_at"],collector.iso(T))
             self.assertTrue(any(x["id"]=="old" for x in result["history"] if "id" in x))
+
+    @patch.dict(os.environ, {"NEWS_AI_ENABLED": "1"})
+    def test_same_live_session_recovers_after_poll_gap(self):
+        fresh = {"id":"during-live","kind":"politics","title":"정부, 주요 정책 발표",
+                 "source_title":"정부가 주요 정책 발표","source":"KBS","priority":95,
+                 "review_engine":"openai-v1","caption_ready":True,
+                 "published_at":collector.iso(T-collector.timedelta(minutes=8))}
+        # Fresh in publication terms, but older than the actual broadcast start.
+        start = T-collector.timedelta(minutes=12)
+        before = {**fresh,"id":"before-live",
+                  "published_at":collector.iso(start-collector.timedelta(minutes=1))}
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            state,out=root/"seen.json",root/"feed.json"
+            state.write_text('{"initialized":true,"seen":{}}',encoding="utf-8")
+            out.write_text(json.dumps({"items":[],"history":[],
+                "live_broadcast_id":"same-stream",
+                "live_session_started_at":collector.iso(start),
+                "last_live_scan_at":collector.iso(T-collector.timedelta(minutes=10))}),encoding="utf-8")
+            with (patch.object(collector,"STORE_PATH",state), patch.object(collector,"OUT_PATH",out),
+                  patch.object(collector,"now_utc",return_value=T),
+                  patch.object(collector,"broadcast_session",return_value=("same-stream",start)),
+                  patch.object(collector,"fetch_rss",return_value=[]),
+                  patch("ai_news.review_candidates",return_value=([fresh,before],[],"ok")),
+                  patch.object(collector,"ai_same_story",return_value=False)):
+                result=collector.run("live")
+            self.assertEqual([x["id"] for x in result["items"]],["during-live"])
+            self.assertEqual(result["live_session_started_at"],collector.iso(start))
+            self.assertEqual(result["live_broadcast_id"],"same-stream")
+            self.assertEqual(result["last_live_scan_at"],collector.iso(T))
+            self.assertEqual([x["id"] for x in result["delivery_log"]],["during-live"])
+
+    @patch.dict(os.environ, {"NEWS_AI_ENABLED": "1"})
+    def test_changed_broadcast_mid_collection_does_not_publish(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            state,out=root/"seen.json",root/"feed.json"
+            state.write_text('{"initialized":true,"seen":{}}',encoding="utf-8")
+            old={"items":[],"history":[]}
+            out.write_text(json.dumps(old),encoding="utf-8")
+            with (patch.object(collector,"STORE_PATH",state), patch.object(collector,"OUT_PATH",out),
+                  patch.object(collector,"now_utc",return_value=T),
+                  patch.object(collector,"broadcast_session",side_effect=[SESSION,SESSION,("new",T)]),
+                  patch.object(collector,"fetch_rss",return_value=[]),
+                  patch("ai_news.review_candidates") as review):
+                result=collector.run("live")
+            review.assert_not_called()
+            self.assertEqual(result,old)
 
     def test_only_broadcaster_feeds(self):
         self.assertEqual(set(collector.NEWS_FEEDS), {'KBS', 'MBC', 'JTBC', '연합뉴스'})
