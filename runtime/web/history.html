@@ -8,7 +8,7 @@
   <link rel="preload" href="./fonts/shindong-06-400-core.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./fonts/shindong.css?v=06">
   <link rel="stylesheet" href="./history.css?v=shindong-06">
-  <script src="./history.js?v=20261206-reconnect" defer></script>
+  <script src="./history.js?v=20261206-reconnect-section01" defer></script>
 </head>
 <body>
   <main class="shell">
@@ -33,6 +33,26 @@
       <button id="diagnose-view" type="button">OBS 연결 상태 진단</button>
       <button id="export" type="button" disabled>실제 표시 기록 CSV 저장</button>
     </div>
+    <section class="manual-control" aria-labelledby="section-heading">
+      <h2 id="section-heading">수동 속보 섹션</h2>
+      <p class="notice">한 줄에 한 건씩 입력하세요. [속보]는 자동으로 제거합니다. 단독 송출 중에는 지진·긴급경보를 포함한 다른 자막이 모두 대기합니다.</p>
+      <div class="toolbar">
+        <select id="sec-list" aria-label="저장한 섹션"><option value="">새 섹션</option></select>
+        <input id="sec-name" maxlength="40" placeholder="섹션 이름" aria-label="섹션 이름">
+        <label>간격 <input id="sec-gap" type="number" min="5" max="300" value="25" style="width:5em"> 초</label>
+        <label><input type="checkbox" id="sec-loop" checked> 반복</label>
+      </div>
+      <textarea id="sec-lines" style="box-sizing:border-box;width:100%;padding:12px;font:inherit;line-height:1.6" rows="5" aria-label="섹션 자막" placeholder="여러 줄을 붙여넣고 순서대로 편집하세요"></textarea>
+      <p id="sec-summary"></p>
+      <div class="toolbar">
+        <button id="sec-save" type="button">이 브라우저에 저장</button>
+        <button id="sec-delete" type="button">저장본 삭제</button>
+        <button id="sec-send" type="button" style="background:#1254bb;color:white">단독 송출 시작·변경</button>
+        <button id="sec-stop" type="button" style="background:#a51d32;color:white">종료·자동 복귀</button>
+      </div>
+      <p class="notice">라이브 감지 중에만 원격 송출합니다. 시작·변경 시 첫 줄부터 재생합니다. 명령 확인은 약 20초 간격이며 서버 동기화로 더 걸릴 수 있습니다. 실제 표시 기록도 확인하세요.</p>
+      <p id="sec-feedback" role="status"></p>
+    </section>
     <section class="manual-control" aria-labelledby="manual-heading">
       <h2 id="manual-heading">직접 입력 속보</h2>
       <p class="notice">관리자 GitHub 계정으로 송출할 수 있습니다. 아래 문구를 작성하고 복사한 뒤, GitHub의 <strong>Run workflow</strong>에서 <strong>task: manual</strong>을 선택하고 <strong>caption_text</strong>에 붙여넣어 실행하세요. 일반 기사 필터와 자동 속보 대기 간격을 기다리지 않으며, OBS에는 출처가 표시되지 않습니다.</p>

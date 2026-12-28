@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const SCRIPT_VERSION = 'kma-01';
+  const SCRIPT_VERSION = 'section-01';
   const DISPLAY_MS = 50000;
   // Smart start-to-start gap. High-impact national decisions should not
   // become stale during a fixed 12-minute wait. Never overlap 50s captions.
@@ -80,7 +80,7 @@
       return crypto.subtle.deriveKey({
         name:'PBKDF2',salt:new TextEncoder().encode('obs-caption-log-v1'),
         iterations:210000,hash:'SHA-256'
-      },material,{name:'AES-GCM',length:256},false,['encrypt']);
+      },material,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
     })();
     return captionKeyPromise;
   }
@@ -118,7 +118,7 @@
     const log=displayedLog();
     log.push({
       id:item.id,title:item.title,source:item.source || '',kind:item.kind,
-      started_at:new Date().toISOString(),planned_duration_seconds:DISPLAY_MS/1000,
+      started_at:new Date().toISOString(),planned_duration_seconds:item.sectionSeconds || DISPLAY_MS/1000,
       synced_to_server:false
     });
     persistDisplayedLog(log);
@@ -392,8 +392,8 @@
     active = true;
     activeCaption = item;
     const currentRun = ++captionRun;
-    remember(item.id);
-    if (!item.is_test) {
+    if (!item.sectionSeconds) remember(item.id);
+    if (!item.is_test && !item.sectionSeconds) {
       lastDisplayAt = Date.now();
       try { localStorage.setItem(LAST_DISPLAY_AT_KEY, String(lastDisplayAt)); } catch (_) {}
     }
@@ -413,6 +413,7 @@
     void bar.offsetWidth;
     bar.classList.add('visible');
     if (!item.is_test) recordDisplay(item);
+    if (item.sectionSeconds) return;
     window.setTimeout(() => {
       if (currentRun !== captionRun) return;
       bar.classList.remove('visible');
@@ -427,6 +428,42 @@
     }, DISPLAY_MS);
   }
   let captionRun = 0, activeCaption = null;
+  let section=null, sectionStamp=0, sectionTimer, checkedAt=0, checking=false;
+  function resetSection(){
+    if(!section)return;
+    window.clearTimeout(sectionTimer);
+    ++captionRun;
+    section=null; activeCaption=null; active=false;
+    bar.classList.remove('visible','closing');
+    next();
+  }
+  function playSection(){
+    if(!section)return;
+    if(window.obsstudio && document.visibilityState==='hidden'){
+      sectionTimer=window.setTimeout(playSection,500);
+      return;
+    }
+    const {items,repeat,ms}=section;
+    if(section.index===items.length){
+      if(!repeat){resetSection();return;}
+      section.index=0;
+    }
+    show(items[section.index++]);
+    sectionTimer=window.setTimeout(playSection,ms);
+  }
+  function applySection(value,stamp){
+    if(stamp<=sectionStamp)return;
+    sectionStamp=stamp;
+    if(value===null){resetSection();return;}
+    const [rows,seconds,repeat]=value;
+    if(!Array.isArray(rows)||!rows.length||!Number.isInteger(seconds)||seconds<5||seconds>300||typeof repeat!=='boolean')return;
+    const items=rows.map((title,i)=>({title,id:'manual-section-'+stamp+'-'+i,kind:'politics',
+      is_manual:true,source:'직접 입력',sectionSeconds:seconds}));
+    if(items.some(x=>!allowBroadcast(x)||x.title.length>200))return;
+    window.clearTimeout(sectionTimer);
+    section={items,repeat,ms:seconds*1000,index:0};
+    playSection();
+  }
   function itemIsFresh(item, now = Date.now()) {
     const manual = item.is_manual || item.is_test;
     const stamp = Date.parse(manual ? (item.detected_at || item.published_at) : item.published_at);
@@ -436,6 +473,7 @@
     return item.kind === 'warning' || (Number.isFinite(liveSessionStartedAt) && stamp >= liveSessionStartedAt);
   }
   function next() {
+    if(section)return;
     // OBS keeps browser sources alive even when their scene or source is hidden
     // (unless "Shutdown source when not visible" is enabled). Do not consume
     // an article or report a display-start event while OBS cannot show it.
@@ -495,6 +533,43 @@
     return JSON.parse(new TextDecoder().decode(plaintext));
   }
 
+  // Only poll during a live session. Reject old commands and delayed
+  // responses. An active loop keeps running locally through network loss.
+  async function checkSection(){
+    const now=Date.now();
+    if(!section && (!Number.isFinite(lastLiveScanAt)||now-lastLiveScanAt>180000))return;
+    if(checking || (window.obsstudio && document.visibilityState==='hidden'))return;
+    checking=true;
+    try{
+      const data=await boundedFetch(LOG_API,{mode:'cors',cache:'no-store',
+        headers:{Authorization:'Bearer '+await authHash()}},async r=>{
+          if(!r.ok)throw Error('Section status');
+          return r.json();
+        });
+      if(!Array.isArray(data.entries))return;
+      checkedAt=Date.now();
+      const commands=data.entries.filter(x=>x.iv?.length===24);
+      try{
+        const cached=JSON.parse(localStorage.getItem('last-section-command-v1'));
+        if(cached && Number.isFinite(liveSessionStartedAt) && cached.session===liveSessionStartedAt)commands.push(cached.entry);
+      }catch(_){}
+      commands.sort((a,b)=>Date.parse(b.started_at)-Date.parse(a.started_at));
+      for(const entry of commands){
+        if(entry.iv?.length!==24)continue;
+        const stamp=Date.parse(entry.started_at);
+        if(!Number.isFinite(stamp)||stamp<=sectionStamp||stamp<liveSessionStartedAt||stamp>checkedAt+30000)continue;
+        if(!Number.isFinite(liveSessionStartedAt) && checkedAt-stamp>180000)continue;
+        const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:fromBase64(entry.iv),
+          additionalData:new TextEncoder().encode('section-v1:'+entry.started_at)},await captionKey(),fromBase64(entry.ct));
+        const value=JSON.parse(new TextDecoder().decode(bytes));
+        if(value && !value[2] && checkedAt-stamp>=value[0].length*value[1]*1000)break;
+        applySection(value,stamp);
+        try{localStorage.setItem('last-section-command-v1',JSON.stringify({session:liveSessionStartedAt,entry}));}catch(_){}
+        break;
+      }
+    }catch(_){/* Retry transient errors without changing active captions. */}
+    finally{checking=false;}
+  }
   if (password && window.crypto && crypto.subtle) {
     // Without the key the overlay stays completely blank; no labels or events.
     let polling = false;
@@ -514,7 +589,10 @@
         label.textContent = data.label;
         fitLabel();
         lastLiveScanAt = Date.parse(data.last_live_scan_at);
-        liveSessionStartedAt = Date.parse(data.live_session_started_at);
+        const session=Date.parse(data.live_session_started_at);
+        if(section && (session>sectionStamp || (Number.isFinite(session) && Number.isFinite(liveSessionStartedAt) && session!==liveSessionStartedAt)))resetSection();
+        liveSessionStartedAt=session;
+        if(!DIAGNOSE && LOG_API && !checkedAt)void checkSection();
         if (DIAGNOSE) {
           const now = Date.now();
           const eligible = data.items.filter(x => x
@@ -581,6 +659,7 @@
         polling = false;
       }
     }
+    if(!DIAGNOSE && LOG_API)setInterval(checkSection,20000);
     poll(); setInterval(poll, POLL_MS);
     // A long-running OBS browser source does not automatically reload
     // JavaScript after GitHub Pages deploys a new client. Check the tiny HTML

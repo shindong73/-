@@ -47,7 +47,7 @@
       return crypto.subtle.deriveKey({
         name:'PBKDF2',salt:new TextEncoder().encode('obs-caption-log-v1'),
         iterations:210000,hash:'SHA-256'
-      },material,{name:'AES-GCM',length:256},false,['decrypt']);
+      },material,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
     })();
     return captionKeyPromise;
   }
@@ -262,7 +262,8 @@
         mode:'cors',cache:'no-store',headers:{Authorization:'Bearer '+hash}
       });
       if(!Array.isArray(data.entries)) throw Error('잘못된 기록 형식');
-      const values=await Promise.all(data.entries.map(async entry => {
+      const displayEntries=data.entries.filter(entry=>entry.iv?.length!==24);
+      const values=await Promise.all(displayEntries.map(async entry => {
         try {
           const row=await decryptShown(entry);
           return row && row.id && row.title && row.started_at ? row : null;
@@ -271,7 +272,7 @@
       // Only replace the last good snapshot after a successful fetch.
       remote=values.filter(Boolean);
       remoteLimited=!!data.has_more;
-      const unreadable=data.entries.length-remote.length;
+      const unreadable=displayEntries.length-remote.length;
       if(unreadable) remoteError='복호화할 수 없는 중앙 기록 '+unreadable+'건을 제외했습니다.';
     } catch(e) {remoteError=e?.message || '연결 오류';}
   }
@@ -318,6 +319,105 @@
   $('query').addEventListener('input',()=>{
     selectedPage=1; shownPage=1; rejectedPage=1; render();
   });
+
+  // Section commands share the authenticated encrypted transport with display
+  // events. A 16-byte IV and domain-specific AAD keep the two types distinct.
+  const sectionStore='news-sections-v1';
+  const encText=new TextEncoder();
+  const base64=bytes=>btoa(String.fromCharCode(...bytes));
+  const list=$('sec-list'), lines=$('sec-lines'), gap=$('sec-gap'), loop=$('sec-loop');
+  const nameInput=$('sec-name'), feedback=$('sec-feedback');
+  const message=text=>{feedback.textContent=text;};
+  const drafts=new Map();
+    const exclusiveTag = /[\[［【(（]\s*단독(?:\s*보도)?\s*[\]］】)）]/;
+  const excludedPartyTopic = /조국\s*혁신당|혁신당/;
+  const excludedElectionTopic = /선\s*관\s*위|선거\s*관리\s*위원회|부정\s*선거|선거\s*(?:조작|부정)|(?:사전\s*)?(?:투표|개표|투표지|투표함)\s*(?:조작|부정)|(?:조작|부정)\s*(?:투표|개표|투표지|투표함)/;
+  const minorLocalPost = /경제자유구역청(?:장)?|부시장|부지사|부군수|부구청장|(?:시청|도청|군청|구청).{0,35}?(?:국장|과장|실장|본부장|센터장|사업소장)|(?:도시|관광|시설관리|교통|환경|개발|문화|체육)\s*(?:공사|공단|재단).{0,18}?(?:이사장|사장|대표|원장|본부장)|(?:시|도|군|구)\s*(?:산하|소속).{0,30}?(?:국장|과장|실장|본부장|센터장|이사장|사장|대표)/;
+  const personnelAction = /사의|사표|사직서|사퇴|사임|경질|해임|교체|발탁|내정|지명|임명/;
+  function excludedHeadline(text) {
+    return exclusiveTag.test(text) || excludedElectionTopic.test(text) ||
+      excludedPartyTopic.test(text) ||
+      (personnelAction.test(text) && minorLocalPost.test(text));
+  }
+
+  function sectionRows(){
+    return lines.value.split(/\r?\n/).map(x=>x.replace(/^\s*\[\s*속보\s*\]\s*/,'').trim().replace(/\s+/g,' ')).filter(Boolean);
+  }
+  function summarize(){
+    const rows=sectionRows();
+    $('sec-summary').textContent=rows.length+'건 · 한 바퀴 '+rows.length*Number(gap.value)+'초 · '+(loop.checked?'반복':'한 번 재생');
+  }
+  for(const el of [lines,gap,loop]) el.addEventListener('input',summarize);
+  summarize();
+  function options(selected){
+    list.length=1;
+    for(const name of drafts.keys()) list.add(new Option(name,name));
+    list.value=selected;
+  }
+  list.onchange=()=>{
+    const [rows,seconds,repeat]=drafts.get(list.value)||[[],25,true];
+    nameInput.value=list.value; lines.value=rows.join('\n'); gap.value=seconds; loop.checked=repeat;
+    summarize();
+  };
+  async function seal(value,domain){
+    const iv=crypto.getRandomValues(new Uint8Array(16));
+    const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encText.encode(domain)},
+      await captionKey(),encText.encode(JSON.stringify(value)));
+    return {iv:base64(iv),ct:base64(new Uint8Array(ct))};
+  }
+  async function restoreDrafts(){
+    const raw=localStorage.getItem(sectionStore);
+    if(!raw)return;
+    const box=JSON.parse(raw);
+    const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:fromBase64(box.iv),additionalData:encText.encode(sectionStore)},
+      await captionKey(),fromBase64(box.ct));
+    for(const [k,v] of JSON.parse(new TextDecoder().decode(data)))drafts.set(k,v);
+    options('');
+  }
+  const ready=restoreDrafts().catch(()=>{message('저장본을 열 수 없습니다. 주소의 키를 확인하세요.');return false;});
+  function readSection(){
+    const rows=sectionRows(), seconds=Number(gap.value);
+    if(!rows.length||rows.some(x=>x.length>200||/[\x00-\x1f\x7f]/.test(x)))throw Error('한 줄당 1~200자로 입력하세요.');
+    if(rows.some(x=>excludedHeadline(x)||/북한|미사일|탄도탄|발사체|ICBM|SLBM/i.test(x)))throw Error('제외 주제가 포함되어 있습니다.');
+    if(!Number.isInteger(seconds)||seconds<5||seconds>300)throw Error('간격은 5~300초 사이의 정수로 입력하세요.');
+    return [rows,seconds,loop.checked];
+  }
+  async function changeDraft(remove){
+    try{
+      if(!secret||await ready===false)throw Error('저장 키를 확인하세요.');
+      const name=remove?list.value:nameInput.value.trim();
+      if(!name)throw Error('섹션 이름을 입력하거나 저장본을 선택하세요.');
+      const copy=new Map(drafts);
+      if(remove){if(!confirm(name+' 저장본을 삭제할까요?'))return;copy.delete(name);}
+      else copy.set(name,readSection());
+      localStorage.setItem(sectionStore,JSON.stringify(await seal([...copy],sectionStore)));
+      drafts.clear();for(const [k,v] of copy)drafts.set(k,v);
+      options(remove?'':name);message(remove?'저장본을 삭제했습니다.':'저장했습니다. 송출 중인 내용은 그대로입니다.');
+    }catch(e){message(e.message);}
+  }
+  $('sec-save').onclick=()=>changeDraft(false);
+  $('sec-delete').onclick=()=>changeDraft(true);
+  async function command(stop){
+    const send=$('sec-send'), end=$('sec-stop');
+    send.disabled=end.disabled=true;
+    try{
+      if(!secret||!LOG_API)throw Error('중앙 기록 연결과 주소의 키를 확인하세요.');
+      const section=stop?null:readSection();
+      const started_at=new Date().toISOString();
+      const box=await seal(section,'section-v1:'+started_at);
+      if(box.ct.length>850)throw Error('한 섹션의 전송 용량을 초과했습니다. 문구를 줄이거나 나눠 주세요.');
+      const hash=toHex(await crypto.subtle.digest('SHA-256',encText.encode(secret)));
+      message('명령 전송 중…');
+      const result=await fetchJsonWithTimeout(LOG_API,{method:'POST',mode:'cors',cache:'no-store',
+        headers:{Authorization:'Bearer '+hash,'Content-Type':'application/json'},
+        body:JSON.stringify({v:1,id:toHex(crypto.getRandomValues(new Uint8Array(32))),started_at,...box})});
+      if(!result.saved)throw Error('저장 응답을 확인하지 못했습니다.');
+      message((stop?'종료':section[0].length+'건 단독 송출')+' 명령이 저장됐습니다. 송출 화면 반영을 확인하세요.');
+    }catch(e){message('전송 결과를 확인할 수 없습니다. '+e.message);}
+    finally{send.disabled=end.disabled=false;}
+  }
+  $('sec-send').onclick=()=>command(false);
+  $('sec-stop').onclick=()=>command(true);
   $('manual-open').addEventListener('click',async()=>{
     const title=$('manual-caption-text').value.trim().replace(/\s+/g,' ');
     const feedback=$('manual-feedback');
