@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const SCRIPT_VERSION = 'section-01';
+  const SCRIPT_VERSION = 'section-02';
   const DISPLAY_MS = 50000;
   // Smart start-to-start gap. High-impact national decisions should not
   // become stale during a fixed 12-minute wait. Never overlap 50s captions.
@@ -429,6 +429,18 @@
   }
   let captionRun = 0, activeCaption = null;
   let section=null, sectionStamp=0, sectionTimer, checkedAt=0, checking=false;
+  // Leave 350 ms for slideOut and a frame boundary before the next slideIn.
+  const EXIT_MS=360;
+  function closeSectionBar(done){
+    window.clearTimeout(sectionTimer);
+    ++captionRun;
+    bar.classList.remove('visible');
+    bar.classList.add('closing');
+    sectionTimer=window.setTimeout(()=>{
+      bar.classList.remove('closing');
+      done();
+    },EXIT_MS);
+  }
   function resetSection(){
     if(!section)return;
     window.clearTimeout(sectionTimer);
@@ -449,12 +461,12 @@
       section.index=0;
     }
     show(items[section.index++]);
-    sectionTimer=window.setTimeout(playSection,ms);
+    sectionTimer=window.setTimeout(()=>closeSectionBar(playSection),ms-EXIT_MS);
   }
   function applySection(value,stamp){
     if(stamp<=sectionStamp)return;
     sectionStamp=stamp;
-    if(value===null){resetSection();return;}
+    if(value===null){if(section)closeSectionBar(resetSection);return;}
     const [rows,seconds,repeat]=value;
     if(!Array.isArray(rows)||!rows.length||!Number.isInteger(seconds)||seconds<5||seconds>300||typeof repeat!=='boolean')return;
     const items=rows.map((title,i)=>({title,id:'manual-section-'+stamp+'-'+i,kind:'politics',
@@ -462,7 +474,8 @@
     if(items.some(x=>!allowBroadcast(x)||x.title.length>200))return;
     window.clearTimeout(sectionTimer);
     section={items,repeat,ms:seconds*1000,index:0};
-    playSection();
+    if(active)closeSectionBar(playSection);
+    else playSection();
   }
   function itemIsFresh(item, now = Date.now()) {
     const manual = item.is_manual || item.is_test;
@@ -533,11 +546,8 @@
     return JSON.parse(new TextDecoder().decode(plaintext));
   }
 
-  // Only poll during a live session. Reject old commands and delayed
-  // responses. An active loop keeps running locally through network loss.
+  // Operator commands are independent of YouTube and feed freshness.
   async function checkSection(){
-    const now=Date.now();
-    if(!section && (!Number.isFinite(lastLiveScanAt)||now-lastLiveScanAt>180000))return;
     if(checking || (window.obsstudio && document.visibilityState==='hidden'))return;
     checking=true;
     try{
@@ -551,20 +561,19 @@
       const commands=data.entries.filter(x=>x.iv?.length===24);
       try{
         const cached=JSON.parse(localStorage.getItem('last-section-command-v1'));
-        if(cached && Number.isFinite(liveSessionStartedAt) && cached.session===liveSessionStartedAt)commands.push(cached.entry);
+        if(cached?.entry)commands.push(cached.entry);
       }catch(_){}
       commands.sort((a,b)=>Date.parse(b.started_at)-Date.parse(a.started_at));
       for(const entry of commands){
         if(entry.iv?.length!==24)continue;
         const stamp=Date.parse(entry.started_at);
-        if(!Number.isFinite(stamp)||stamp<=sectionStamp||stamp<liveSessionStartedAt||stamp>checkedAt+30000)continue;
-        if(!Number.isFinite(liveSessionStartedAt) && checkedAt-stamp>180000)continue;
+        if(!Number.isFinite(stamp)||stamp<=sectionStamp||stamp>checkedAt+30000)continue;
         const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:fromBase64(entry.iv),
           additionalData:new TextEncoder().encode('section-v1:'+entry.started_at)},await captionKey(),fromBase64(entry.ct));
         const value=JSON.parse(new TextDecoder().decode(bytes));
-        if(value && !value[2] && checkedAt-stamp>=value[0].length*value[1]*1000)break;
-        applySection(value,stamp);
-        try{localStorage.setItem('last-section-command-v1',JSON.stringify({session:liveSessionStartedAt,entry}));}catch(_){}
+        const expired=value && !value[2] && checkedAt-stamp>=value[0].length*value[1]*1000;
+        applySection(expired?null:value,stamp);
+        try{localStorage.setItem('last-section-command-v1',JSON.stringify({entry}));}catch(_){}
         break;
       }
     }catch(_){/* Retry transient errors without changing active captions. */}
@@ -590,9 +599,8 @@
         fitLabel();
         lastLiveScanAt = Date.parse(data.last_live_scan_at);
         const session=Date.parse(data.live_session_started_at);
-        if(section && (session>sectionStamp || (Number.isFinite(session) && Number.isFinite(liveSessionStartedAt) && session!==liveSessionStartedAt)))resetSection();
         liveSessionStartedAt=session;
-        if(!DIAGNOSE && LOG_API && !checkedAt)void checkSection();
+
         if (DIAGNOSE) {
           const now = Date.now();
           const eligible = data.items.filter(x => x
@@ -659,7 +667,12 @@
         polling = false;
       }
     }
-    if(!DIAGNOSE && LOG_API)setInterval(checkSection,20000);
+    if(!DIAGNOSE && LOG_API){
+      if(!label.textContent){label.textContent='속보';fitLabel();}
+      void checkSection();
+      setInterval(checkSection,20000);
+      document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkSection();});
+    }
     poll(); setInterval(poll, POLL_MS);
     // A long-running OBS browser source does not automatically reload
     // JavaScript after GitHub Pages deploys a new client. Check the tiny HTML
