@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const SCRIPT_VERSION = 'section-02';
+  const SCRIPT_VERSION = 'section-03';
   const DISPLAY_MS = 50000;
   // Smart start-to-start gap. High-impact national decisions should not
   // become stale during a fixed 12-minute wait. Never overlap 50s captions.
@@ -547,6 +547,14 @@
   }
 
   // Operator commands are independent of YouTube and feed freshness.
+  async function unpackSection(bytes){
+    const header=new Uint8Array(bytes,0,2);
+    if(header[0]===0x1f && header[1]===0x8b){
+      const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+      bytes=await new Response(stream).arrayBuffer();
+    }
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
   async function checkSection(){
     if(checking || (window.obsstudio && document.visibilityState==='hidden'))return;
     checking=true;
@@ -570,7 +578,7 @@
         if(!Number.isFinite(stamp)||stamp<=sectionStamp||stamp>checkedAt+30000)continue;
         const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:fromBase64(entry.iv),
           additionalData:new TextEncoder().encode('section-v1:'+entry.started_at)},await captionKey(),fromBase64(entry.ct));
-        const value=JSON.parse(new TextDecoder().decode(bytes));
+        const value=await unpackSection(bytes);
         const expired=value && !value[2] && checkedAt-stamp>=value[0].length*value[1]*1000;
         applySection(expired?null:value,stamp);
         try{localStorage.setItem('last-section-command-v1',JSON.stringify({entry}));}catch(_){}

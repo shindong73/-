@@ -343,9 +343,27 @@
   function sectionRows(){
     return lines.value.split(/\r?\n/).map(x=>x.replace(/^\s*\[\s*속보\s*\]\s*/,'').trim().replace(/\s+/g,' ')).filter(Boolean);
   }
-  function summarize(){
+  const sectionLimit=850;
+  const wireSize=bytes=>4*Math.ceil((bytes.length+16)/3);
+  async function packSection(value){
+    const raw=encText.encode(JSON.stringify(value));
+    if(wireSize(raw)<=sectionLimit || typeof CompressionStream==='undefined')return raw;
+    const stream=new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  let summaryVersion=0;
+  async function summarize(){
+    const version=++summaryVersion;
     const rows=sectionRows();
     $('sec-summary').textContent=rows.length+'건 · 한 바퀴 '+rows.length*Number(gap.value)+'초 · '+(loop.checked?'반복':'한 번 재생');
+    const label=$('sec-summary');
+    try{
+      const bytes=await packSection([rows,Number(gap.value),loop.checked]);
+      if(version!==summaryVersion)return;
+      const size=wireSize(bytes);
+      label.textContent+=' · '+(bytes[0]===31?'압축 후 ':'')+'전송 '+size+'/'+sectionLimit+
+        (size>sectionLimit?' · 용량 초과':' · 잔여 '+(sectionLimit-size));
+    }catch(_){if(version===summaryVersion)label.textContent+=' · 용량 계산 실패';}
   }
   for(const el of [lines,gap,loop]) el.addEventListener('input',summarize);
   summarize();
@@ -359,10 +377,10 @@
     nameInput.value=list.value; lines.value=rows.join('\n'); gap.value=seconds; loop.checked=repeat;
     summarize();
   };
-  async function seal(value,domain){
+  async function seal(value,domain,bytes=encText.encode(JSON.stringify(value))){
     const iv=crypto.getRandomValues(new Uint8Array(16));
     const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encText.encode(domain)},
-      await captionKey(),encText.encode(JSON.stringify(value)));
+      await captionKey(),bytes);
     return {iv:base64(iv),ct:base64(new Uint8Array(ct))};
   }
   async function restoreDrafts(){
@@ -404,8 +422,12 @@
       if(!secret||!LOG_API)throw Error('중앙 기록 연결과 주소의 키를 확인하세요.');
       const section=stop?null:readSection();
       const started_at=new Date().toISOString();
-      const box=await seal(section,'section-v1:'+started_at);
-      if(box.ct.length>850)throw Error('한 섹션의 전송 용량을 초과했습니다. 문구를 줄이거나 나눠 주세요.');
+      const bytes=await packSection(section);
+      if(wireSize(bytes)>sectionLimit){
+        message('전송 전 용량 초과 ('+wireSize(bytes)+'/'+sectionLimit+'). '+(typeof CompressionStream==='undefined'?'압축을 지원하는 최신 브라우저에서 열어 주세요.':'문구를 줄이거나 나눠 주세요.'));
+        return;
+      }
+      const box=await seal(section,'section-v1:'+started_at,bytes);
       const hash=toHex(await crypto.subtle.digest('SHA-256',encText.encode(secret)));
       message('명령 전송 중…');
       const result=await fetchJsonWithTimeout(LOG_API,{method:'POST',mode:'cors',cache:'no-store',
