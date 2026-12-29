@@ -200,16 +200,17 @@
     "연합뉴스-70bee9ecc4d976d466e9ba05": "2026-12-29T23:20:49.541761+00:00",
     "연합뉴스-12ae749823490136bb62bdd4": "2026-12-29T23:20:49.541761+00:00",
     "연합뉴스-a61d13c662f05aef361ae8a8": "2026-12-29T23:21:52.061767+00:00",
-    "연합뉴스-2f62307cfc99edff18f24e58": "2026-12-29T23:21:52.061767+00:00"
+    "연합뉴스-2f62307cfc99edff18f24e58": "2026-12-29T23:21:52.061767+00:00",
+    "연합뉴스-3d8983ca4987b5695e08e0e5": "2026-12-29T23:23:58.654993+00:00"
   },
   "ai_budget_v1": {
     "month": "2026-12",
-    "reserved_micro_usd": 1399849,
-    "actual_micro_usd": 389539,
+    "reserved_micro_usd": 1398016,
+    "actual_micro_usd": 389822,
     "requests": 995,
-    "input_tokens": 2957332,
-    "output_tokens": 186738,
-    "settled_requests": 502,
-    "released_micro_usd": 929101
+    "input_tokens": 2959564,
+    "output_tokens": 186856,
+    "settled_requests": 503,
+    "released_micro_usd": 930934
   }
 }
