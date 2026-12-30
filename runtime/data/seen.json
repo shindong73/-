@@ -351,16 +351,17 @@
     "MBC-2a70f4286fa4f36982a84f57": "2026-12-30T00:12:13.498560+00:00",
     "MBC-58c6735c44ad3876a28e7369": "2026-12-30T00:12:13.498560+00:00",
     "MBC-6a788d0e0b74663c466a6774": "2026-12-30T00:12:13.498560+00:00",
-    "MBC-1f31f27be16287e33ecdf65e": "2026-12-30T00:12:13.498560+00:00"
+    "MBC-1f31f27be16287e33ecdf65e": "2026-12-30T00:12:13.498560+00:00",
+    "KBS-3e42b4753c658455d5fe5977": "2026-12-30T00:13:03.019140+00:00"
   },
   "ai_budget_v1": {
     "month": "2026-12",
-    "reserved_micro_usd": 1413489,
-    "actual_micro_usd": 403182,
+    "reserved_micro_usd": 1411671,
+    "actual_micro_usd": 403477,
     "requests": 1029,
-    "input_tokens": 3043821,
-    "output_tokens": 196696,
-    "settled_requests": 536,
-    "released_micro_usd": 990841
+    "input_tokens": 3046046,
+    "output_tokens": 196841,
+    "settled_requests": 537,
+    "released_micro_usd": 992659
   }
 }
