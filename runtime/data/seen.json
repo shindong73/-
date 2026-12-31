@@ -644,13 +644,11 @@
     "연합뉴스-adab8ce9e985d3d2d7ac0249": "2026-12-31T14:57:50.316337+00:00"
   },
   "ai_budget_v1": {
-    "month": "2026-12",
-    "reserved_micro_usd": 1445814,
-    "actual_micro_usd": 437620,
-    "requests": 1120,
-    "input_tokens": 3271416,
-    "output_tokens": 219970,
-    "settled_requests": 628,
-    "released_micro_usd": 1158169
+    "month": "2027-01",
+    "reserved_micro_usd": 2115,
+    "actual_micro_usd": 0,
+    "requests": 1,
+    "input_tokens": 0,
+    "output_tokens": 0
   }
 }
